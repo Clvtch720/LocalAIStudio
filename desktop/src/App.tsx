@@ -1,0 +1,93 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Aperture, ArrowUp, AudioWaveform, Check, ChevronDown, CircleHelp, Clapperboard,
+  Cpu, Download, Film, FolderOpen, Gauge, ImagePlus, Layers3, LayoutDashboard,
+  LoaderCircle, MonitorPlay, MoreHorizontal, Play, Plus, Settings2, Sparkles,
+  Upload, Video, WandSparkles, X,
+} from 'lucide-react';
+
+type Mode = 'Image to Video' | 'Text to Video' | 'Video to Video' | 'Upscaling';
+const modes: { name: Mode; icon: typeof Video; description: string }[] = [
+  { name: 'Image to Video', icon: ImagePlus, description: 'Animate a still image with a prompt.' },
+  { name: 'Text to Video', icon: WandSparkles, description: 'Create a video from a written idea.' },
+  { name: 'Video to Video', icon: Film, description: 'Transform an existing video.' },
+  { name: 'Upscaling', icon: Aperture, description: 'Improve resolution and visual detail.' },
+];
+
+function App() {
+  const [mode, setMode] = useState<Mode>('Image to Video');
+  const [prompt, setPrompt] = useState('A cinematic shot, gentle camera movement, natural light, realistic details.');
+  const [negative, setNegative] = useState('Flicker, heavy blur, warped geometry, unwanted artifacts.');
+  const [file, setFile] = useState<File | null>(null);
+  const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [duration, setDuration] = useState('5 seconds');
+  const [ratio, setRatio] = useState('16:9');
+  const [resolution, setResolution] = useState('480p');
+  const [advanced, setAdvanced] = useState(false);
+
+  useEffect(() => {
+    fetch('http://127.0.0.1:8765/health').then(r => r.ok ? r.json() : Promise.reject())
+      .then(() => setApiStatus('online')).catch(() => setApiStatus('offline'));
+  }, []);
+
+  const accepts = mode === 'Video to Video' || mode === 'Upscaling' ? 'video/*' : 'image/*';
+  const uploadLabel = useMemo(() => mode === 'Image to Video' ? 'Starting image' : mode === 'Video to Video' ? 'Source video' : mode === 'Upscaling' ? 'Video to enhance' : 'Optional reference image', [mode]);
+
+  function selectMode(next: Mode) {
+    setMode(next); setFile(null); setNotice('');
+  }
+  function handleGenerate() {
+    if (mode !== 'Text to Video' && !file) { setNotice('Add a reference file before continuing.'); return; }
+    setNotice('Generation is not connected yet. The interface and local API scaffold are ready; the first model adapter is the next milestone.');
+  }
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark"><Clapperboard size={21}/></div><div><b>LOCAL AI STUDIO</b><span>CREATIVE WORKSPACE</span></div></div>
+      <div className="side-label">WORKSPACE</div>
+      <button className="nav-item active"><LayoutDashboard size={17}/> Generate</button>
+      <button className="nav-item" onClick={() => setNotice('Projects view is planned for a later milestone.')}><FolderOpen size={17}/> Projects</button>
+      <button className="nav-item" onClick={() => setNotice('Generation history is planned for a later milestone.')}><Layers3 size={17}/> History</button>
+      <div className="side-label models-label">SYSTEM</div>
+      <button className="nav-item" onClick={() => setNotice('Model Manager is planned next, including model licenses and disk-space checks.')}><Download size={17}/> Model manager</button>
+      <button className="nav-item" onClick={() => setNotice('Settings will include GPU and memory diagnostics.')}><Settings2 size={17}/> Settings</button>
+      <div className="sidebar-bottom">
+        <div className="gpu-card"><div className="gpu-title"><Cpu size={15}/> LOCAL HARDWARE <span className="live-dot"/></div><b>RTX 5060 · 8 GB</b><span>System memory · 32 GB</span><div className="gpu-meter"><i/></div><small>GPU telemetry integration pending</small></div>
+        <div className="api-state"><span className={`status-dot ${apiStatus}`}/><span>Local engine {apiStatus === 'online' ? 'connected' : apiStatus === 'checking' ? 'checking…' : 'not connected'}</span></div>
+      </div>
+    </aside>
+
+    <main className="main-area">
+      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>Generate</b></div><div className="top-actions"><div className="local-pill"><span className="status-dot online"/> Runs locally</div><button className="icon-btn" title="Help"><CircleHelp size={18}/></button><div className="avatar">L</div></div></header>
+      <div className="content">
+        <div className="page-heading"><div><div className="eyebrow">YOUR CREATIVE ENGINE</div><h1>What are we creating today?</h1><p>Choose a workflow, add your references, and shape the result.</p></div><button className="subtle-button" onClick={() => setAdvanced(!advanced)}><Gauge size={16}/> System status</button></div>
+        <div className="mode-grid">{modes.map(m => { const Icon = m.icon; return <button key={m.name} className={`mode-card ${mode === m.name ? 'selected' : ''}`} onClick={() => selectMode(m.name)}><div className="mode-icon"><Icon size={19}/></div><div className="mode-copy"><b>{m.name}</b><span>{m.description}</span></div>{mode === m.name && <Check className="mode-check" size={16}/>}</button>; })}</div>
+        <div className="workspace-grid">
+          <section className="editor-panel">
+            <div className="panel-heading"><div><span className="step">01</span><div><h2>Build your scene</h2><p>{modes.find(m => m.name === mode)?.description}</p></div></div><button className="more-btn"><MoreHorizontal size={19}/></button></div>
+            {mode !== 'Text to Video' && <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>{mode === 'Image to Video' ? 'PNG, JPG, WEBP' : 'MP4, MOV, WEBM'}</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => setFile(e.target.files?.[0] || null)}/>{file ? <><div className="file-icon"><Check size={20}/></div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null);}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>{mode === 'Image to Video' ? 'Add the image you want to bring to life.' : 'Choose a local video file to process.'}</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div>}
+            {mode === 'Image to Video' && <div className="reference-row"><div className="field-title"><label>Additional references</label><span>Optional · model dependent</span></div><button className="reference-add" onClick={() => setNotice('Multiple reference support will be enabled by the selected model adapter.')}><ImagePlus size={16}/> Add reference</button></div>}
+            <div className="field-block"><div className="field-title"><label>Positive prompt</label><span>Describe what you want</span></div><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={4} placeholder="Describe the scene, subject, motion, camera, and atmosphere…"/><div className="textarea-footer"><span>Be specific about movement and camera direction.</span><button onClick={() => setPrompt('A cinematic shot, gentle camera movement, natural light, realistic details.')}><Sparkles size={13}/> Example</button></div></div>
+            <div className="field-block"><div className="field-title"><label>Negative prompt</label><span>What to avoid</span></div><textarea className="negative" value={negative} onChange={e => setNegative(e.target.value)} rows={2} placeholder="Things you don't want in the result…"/></div>
+            <button className="advanced-toggle" onClick={() => setAdvanced(!advanced)}><Settings2 size={16}/> Advanced settings <ChevronDown size={15} className={advanced ? 'rotate' : ''}/><span>Optional</span></button>
+            {advanced && <div className="advanced-box"><div className="field-block"><label>Model</label><select defaultValue="auto"><option value="auto">Auto select (coming soon)</option></select></div><div className="advanced-note">Model-specific controls such as seed, steps, guidance, and motion strength will appear when a compatible model is installed.</div></div>}
+          </section>
+          <aside className="settings-panel"><div className="panel-heading compact"><div><span className="step">02</span><div><h2>Output settings</h2><p>Choose your video format</p></div></div></div>
+            <div className="setting-field"><label>Duration</label><select value={duration} onChange={e => setDuration(e.target.value)}><option>5 seconds</option><option>3 seconds</option><option>8 seconds</option><option>10 seconds</option></select></div>
+            <div className="setting-field"><label>Aspect ratio</label><div className="segmented">{['16:9','9:16','1:1'].map(x => <button key={x} className={ratio === x ? 'chosen' : ''} onClick={() => setRatio(x)}>{x}</button>)}</div></div>
+            <div className="setting-field"><label>Resolution</label><div className="resolution-options">{['480p','720p','1080p'].map(x => <button key={x} className={resolution === x ? 'chosen' : ''} onClick={() => setResolution(x)}><b>{x}</b><span>{x === '480p' ? 'Low VRAM' : x === '720p' ? 'Balanced' : 'High memory'}</span></button>)}</div></div>
+            <div className="memory-tip"><Cpu size={16}/><div><b>8 GB VRAM mode</b><span>Start with 480p. Higher resolutions may require extra memory or slower offloading.</span></div></div>
+            <div className="generate-area"><button className="generate-btn" onClick={handleGenerate} disabled={busy}>{busy ? <LoaderCircle className="spin" size={17}/> : <Sparkles size={17}/>} Generate video <ArrowUp size={16}/></button><span className="local-note"><Check size={12}/> Designed for local processing</span></div>
+          </aside>
+        </div>
+        {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15}/></button></div>}
+        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div><div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div></section>
+        <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
+      </div>
+    </main>
+  </div>;
+}
+
+export default App;
