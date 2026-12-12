@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import ModelManager from './components/ModelManager';
 import {
   Aperture, ArrowUp, AudioWaveform, Check, ChevronDown, CircleHelp, Clapperboard,
   Cpu, Download, Film, FolderOpen, Gauge, ImagePlus, Layers3, LayoutDashboard,
@@ -16,6 +17,7 @@ const modes: { name: Mode; icon: typeof Video; description: string }[] = [
 
 function App() {
   const [mode, setMode] = useState<Mode>('Image to Video');
+  const [activePage, setActivePage] = useState<'generate' | 'models'>('generate');
   const [prompt, setPrompt] = useState('A cinematic shot, gentle camera movement, natural light, realistic details.');
   const [negative, setNegative] = useState('Flicker, heavy blur, warped geometry, unwanted artifacts.');
   const [file, setFile] = useState<File | null>(null);
@@ -47,11 +49,11 @@ function App() {
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><Clapperboard size={21}/></div><div><b>LOCAL AI STUDIO</b><span>CREATIVE WORKSPACE</span></div></div>
       <div className="side-label">WORKSPACE</div>
-      <button className="nav-item active"><LayoutDashboard size={17}/> Generate</button>
+      <button className={`nav-item ${activePage === 'generate' ? 'active' : ''}`} onClick={() => setActivePage('generate')}><LayoutDashboard size={17}/> Generate</button>
       <button className="nav-item" onClick={() => setNotice('Projects view is planned for a later milestone.')}><FolderOpen size={17}/> Projects</button>
       <button className="nav-item" onClick={() => setNotice('Generation history is planned for a later milestone.')}><Layers3 size={17}/> History</button>
       <div className="side-label models-label">SYSTEM</div>
-      <button className="nav-item" onClick={() => setNotice('Model Manager is planned next, including model licenses and disk-space checks.')}><Download size={17}/> Model manager</button>
+      <button className={`nav-item ${activePage === 'models' ? 'active' : ''}`} onClick={() => setActivePage('models')}><Download size={17}/> Model manager</button>
       <button className="nav-item" onClick={() => setNotice('Settings will include GPU and memory diagnostics.')}><Settings2 size={17}/> Settings</button>
       <div className="sidebar-bottom">
         <div className="gpu-card"><div className="gpu-title"><Cpu size={15}/> LOCAL HARDWARE <span className="live-dot"/></div><b>RTX 5060 · 8 GB</b><span>System memory · 32 GB</span><div className="gpu-meter"><i/></div><small>GPU telemetry integration pending</small></div>
@@ -60,8 +62,8 @@ function App() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b>Generate</b></div><div className="top-actions"><div className="local-pill"><span className="status-dot online"/> Runs locally</div><button className="icon-btn" title="Help"><CircleHelp size={18}/></button><div className="avatar">L</div></div></header>
-      <div className="content">
+      <header className={`topbar ${activePage === 'models' ? 'page-hidden' : ''}`}><div className="breadcrumb">Workspace <span>/</span> <b>Generate</b></div><div className="top-actions"><div className="local-pill"><span className="status-dot online"/> Runs locally</div><button className="icon-btn" title="Help"><CircleHelp size={18}/></button><div className="avatar">L</div></div></header>
+      <div className={`content ${activePage === 'models' ? 'page-hidden' : ''}`}>
         <div className="page-heading"><div><div className="eyebrow">YOUR CREATIVE ENGINE</div><h1>What are we creating today?</h1><p>Choose a workflow, add your references, and shape the result.</p></div><button className="subtle-button" onClick={() => setAdvanced(!advanced)}><Gauge size={16}/> System status</button></div>
         <div className="mode-grid">{modes.map(m => { const Icon = m.icon; return <button key={m.name} className={`mode-card ${mode === m.name ? 'selected' : ''}`} onClick={() => selectMode(m.name)}><div className="mode-icon"><Icon size={19}/></div><div className="mode-copy"><b>{m.name}</b><span>{m.description}</span></div>{mode === m.name && <Check className="mode-check" size={16}/>}</button>; })}</div>
         <div className="workspace-grid">
@@ -86,6 +88,7 @@ function App() {
         <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div><div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div></section>
         <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
       </div>
+    {activePage === 'models' && <ModelManager />}
     </main>
   </div>;
 }
