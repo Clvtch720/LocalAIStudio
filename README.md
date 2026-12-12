@@ -100,3 +100,13 @@ Open the Model manager item in the left sidebar. The frontend expects the backen
 ## Model compatibility estimates (v0.3)
 
 The Model Manager exposes `GET /api/v1/models/compatibility`. It compares live NVIDIA telemetry and detected system RAM against explicitly labeled planning estimates. These estimates are not verified model requirements, performance guarantees, or permission to download/run a candidate. Model-specific inference adapters remain unimplemented. Install updated backend dependencies with `python -m pip install -r requirements.txt`.
+
+## v0.3.1 compatibility RAM detection fix
+
+The compatibility endpoint now returns both `system_ram_gb` (the field used by the current React UI) and a detailed `system_memory` object. RAM detection first uses `psutil`, then falls back to the Windows `GlobalMemoryStatusEx` API if `psutil` is unavailable. Install backend dependencies with:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Restart the backend after updating. Check `GET /api/v1/models/compatibility` and look for `system_ram_gb` and `system_memory.total_ram_gb`.
