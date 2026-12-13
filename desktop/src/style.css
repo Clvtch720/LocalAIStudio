@@ -65,3 +65,9 @@
 .model-alert.success { color:#92d6a8; background:rgba(70,180,110,.1); border:1px solid rgba(70,180,110,.2); }
 @media (max-width:1050px) { .model-catalog-grid { grid-template-columns:1fr; } .model-manager-page { padding:25px 20px 40px; } }
 @media (max-width:650px) { .model-page-heading { align-items:flex-start; flex-direction:column; } .model-storage-card { align-items:flex-start; flex-wrap:wrap; } .storage-right { margin-left:58px; text-align:left; } .model-list-row { flex-wrap:wrap; } }
+
+
+/* Custom 1–120 second duration control */
+.setting-field .duration-input{width:100%;background:#0e1118;border:1px solid #303544;color:#dfe1e9;border-radius:7px;padding:9px;font-size:10px;margin:0;outline:none}
+.setting-field .duration-input:focus{border-color:#8068cb}
+.setting-field .duration-help{display:block;color:#737a8a;font-size:9px;line-height:1.4;margin-top:6px}

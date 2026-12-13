@@ -140,3 +140,11 @@ The API schema confirms the endpoint and parameter contract, but an actual gener
 ## v0.4.3 Gradio output handoff fix
 
 The FramePack connector now handles nested Gradio Video/File return values, including local paths, FileData-like objects, and same-server Gradio file URLs. It stages the MP4 in the LocalAIStudio output directory, verifies that it is non-empty, then atomically moves it into place. The API response is returned only after the output has been saved successfully.
+
+
+## v0.4.4 custom duration control
+
+- The Image-to-Video duration field accepts any whole number from 1 through 120 seconds.
+- The selected value is validated in the frontend before submission.
+- The backend generation endpoint and settings-validation model both accept the same 1–120 second range.
+- FramePack receives the requested duration value through its existing `duration_seconds` parameter. Actual maximum duration, memory use, and generation time remain dependent on the installed FramePack build and available hardware.

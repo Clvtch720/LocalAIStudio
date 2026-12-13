@@ -24,7 +24,7 @@ function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [duration, setDuration] = useState('5 seconds');
+  const [duration, setDuration] = useState('5');
   const [ratio, setRatio] = useState('16:9');
   const [resolution, setResolution] = useState('480p');
   const [advanced, setAdvanced] = useState(false);
@@ -48,10 +48,15 @@ function App() {
     if (mode !== 'Image to Video') { setNotice('The connected FramePack API currently supports Image to Video only. Select that workflow to generate.'); return; }
     if (!file) { setNotice('Add a starting image before continuing.'); return; }
     if (!prompt.trim()) { setNotice('Enter a positive prompt before generating.'); return; }
+    const durationSeconds = Number(duration);
+    if (!Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 120) {
+      setNotice('Duration must be a whole number from 1 to 120 seconds.');
+      return;
+    }
     setBusy(true); setNotice('Sending image and settings to FramePack. Generation may take several minutes…'); setVideoUrl(''); setVideoName('');
     const body = new FormData();
     body.append('image', file); body.append('prompt', prompt); body.append('negative_prompt', negative);
-    body.append('duration_seconds', String(Number.parseInt(duration, 10) || 5));
+    body.append('duration_seconds', String(durationSeconds));
     try {
       const response = await fetch('http://127.0.0.1:8765/api/v1/generations', { method: 'POST', body });
       const data = await response.json();
@@ -94,7 +99,7 @@ function App() {
             {advanced && <div className="advanced-box"><div className="field-block"><label>Model</label><select value="framepack" disabled><option value="framepack">FramePack · connected API</option></select></div><div className="advanced-note">FramePack defaults: seed 31337, latent window 9, 25 steps, CFG 1.0, distilled CFG 10, TeaCache enabled, MP4 CRF 16. Advanced per-parameter controls can be added in the next UI pass.</div></div>}
           </section>
           <aside className="settings-panel"><div className="panel-heading compact"><div><span className="step">02</span><div><h2>Output settings</h2><p>Choose your video format</p></div></div></div>
-            <div className="setting-field"><label>Duration</label><select value={duration} onChange={e => setDuration(e.target.value)}><option>5 seconds</option><option>3 seconds</option><option>8 seconds</option><option>10 seconds</option></select></div>
+            <div className="setting-field"><label htmlFor="video-duration">Duration (seconds)</label><input id="video-duration" className="duration-input" type="number" min={1} max={120} step={1} inputMode="numeric" value={duration} onChange={e => setDuration(e.target.value)} aria-describedby="duration-help" /><span id="duration-help" className="duration-help">Enter any whole number from 1 to 120 seconds.</span></div>
             <div className="setting-field"><label>Aspect ratio</label><div className="segmented">{['16:9','9:16','1:1'].map(x => <button key={x} className={ratio === x ? 'chosen' : ''} onClick={() => setRatio(x)}>{x}</button>)}</div></div>
             <div className="setting-field"><label>Resolution</label><div className="resolution-options">{['480p','720p','1080p'].map(x => <button key={x} className={resolution === x ? 'chosen' : ''} onClick={() => setResolution(x)}><b>{x}</b><span>{x === '480p' ? 'Low VRAM' : x === '720p' ? 'Balanced' : 'High memory'}</span></button>)}</div></div>
             <div className="memory-tip"><Cpu size={16}/><div><b>8 GB VRAM mode</b><span>Start with 480p. Higher resolutions may require extra memory or slower offloading.</span></div></div>
