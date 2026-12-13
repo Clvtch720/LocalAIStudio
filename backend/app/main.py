@@ -23,6 +23,8 @@ HISTORY_FILE = OUTPUT_DIR / "history.json"
 PROJECTS_FILE = OUTPUT_DIR / "projects.json"
 PROJECT_ASSETS_DIR = OUTPUT_DIR / "project-assets"
 JOBS_FILE = OUTPUT_DIR / "generation-jobs.json"
+QUEUE_STATE_FILE = OUTPUT_DIR / "generation-queue-state.json"
+QUEUE_RETENTION_DAYS = 30
 JOB_UPLOAD_DIR = UPLOAD_DIR / "queued"
 JOB_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 _QUEUE_LOCK = asyncio.Lock()
@@ -70,6 +72,43 @@ def _write_jobs(items):
     temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
     temp.replace(JOBS_FILE)
 
+def _queue_paused():
+    try:
+        return bool(json.loads(QUEUE_STATE_FILE.read_text(encoding="utf-8")).get("paused", False))
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return False
+
+def _set_queue_paused(paused: bool):
+    temp = QUEUE_STATE_FILE.with_suffix(".json.tmp")
+    temp.write_text(json.dumps({"paused": paused, "updated_at": datetime.now(timezone.utc).isoformat()}), encoding="utf-8")
+    temp.replace(QUEUE_STATE_FILE)
+
+def _cleanup_old_queue_sources():
+    """Remove source uploads for terminal jobs older than the retention window; keep job history."""
+    cutoff = datetime.now(timezone.utc).timestamp() - QUEUE_RETENTION_DAYS * 86400
+    jobs = _read_jobs()
+    changed = False
+    for job in jobs:
+        if job.get("status") not in {"completed", "failed", "cancelled"} or job.get("source_cleaned"):
+            continue
+        stamp = job.get("finished_at") or job.get("updated_at") or job.get("created_at")
+        try:
+            age = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        except (AttributeError, ValueError):
+            continue
+        if age >= cutoff:
+            continue
+        try:
+            Path(job.get("image_path", "")).unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+        job["source_cleaned"] = True
+        job["image_path"] = None
+        job["updated_at"] = datetime.now(timezone.utc).isoformat()
+        changed = True
+    if changed:
+        _write_jobs(jobs)
+
 def _patch_job(job_id, **changes):
     jobs = _read_jobs()
     for job in jobs:
@@ -85,19 +124,24 @@ async def _run_queued_job(job_id: str):
         job = next((item for item in _read_jobs() if item.get("id") == job_id), None)
         if not job or job.get("status") != "queued":
             return
-        image_path = Path(job.get("image_path", ""))
-        if not image_path.is_file():
-            _patch_job(job_id, status="failed", error="Queued starting image is missing.", finished_at=datetime.now(timezone.utc).isoformat())
+        if _queue_paused():
             return
-        _patch_job(job_id, status="running", started_at=datetime.now(timezone.utc).isoformat(), error=None)
+        image_path = Path(job.get("image_path") or "")
+        if not image_path.is_file():
+            message = "The queued starting image is missing or has expired. Upload the image again and submit a new job."
+            _patch_job(job_id, status="failed", stage="failed", progress=0, error=message, error_type="MissingSourceImage", finished_at=datetime.now(timezone.utc).isoformat())
+            return
+        _patch_job(job_id, status="running", stage="preparing", progress=5, started_at=datetime.now(timezone.utc).isoformat(), error=None, error_type=None)
         args = job.get("settings", {})
         try:
+            _patch_job(job_id, stage="inference", progress=None)
             result = await run_in_threadpool(
                 generate_video, str(image_path), args.get("prompt", ""), args.get("negative_prompt", ""),
                 args.get("seed", 31337), args.get("duration_seconds", 5), args.get("latent_window_size", 9),
                 args.get("steps", 25), args.get("cfg", 1.0), args.get("gs", 10.0), args.get("rs", 0.0),
                 args.get("gpu_memory_preservation", 6), args.get("use_teacache", True), args.get("mp4_crf", 16),
             )
+            _patch_job(job_id, stage="saving_output", progress=90)
             generation_id = uuid.uuid4().hex[:12]
             suffix = image_path.suffix.lower() if image_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else ".png"
             saved_image = OUTPUT_DIR / f"start-{generation_id}{suffix}"
@@ -111,9 +155,10 @@ async def _run_queued_job(job_id: str):
             temp_history = HISTORY_FILE.with_suffix(".json.tmp")
             temp_history.write_text(json.dumps(history, indent=2), encoding="utf-8")
             temp_history.replace(HISTORY_FILE)
-            _patch_job(job_id, status="completed", generation_id=generation_id, result={"id": generation_id, "filename": result["filename"], "video": result["video"], "file_path": result["file_path"]}, finished_at=datetime.now(timezone.utc).isoformat())
+            _patch_job(job_id, status="completed", stage="completed", progress=100, generation_id=generation_id, result={"id": generation_id, "filename": result["filename"], "video": result["video"], "file_path": result["file_path"]}, finished_at=datetime.now(timezone.utc).isoformat())
         except Exception as exc:
-            _patch_job(job_id, status="failed", error=str(exc), finished_at=datetime.now(timezone.utc).isoformat())
+            message = str(exc).strip() or "The generation process failed without a detailed message."
+            _patch_job(job_id, status="failed", stage="failed", progress=0, error=message, error_type=type(exc).__name__, failure_hint="Check that FramePack is running, the selected model is available, and enough GPU memory is free. Review the backend terminal for the full traceback.", finished_at=datetime.now(timezone.utc).isoformat())
 
 
 def _gpu_snapshot():
@@ -269,8 +314,9 @@ async def enqueue_generation(
     with saved_input.open("wb") as output: shutil.copyfileobj(image.file, output)
     settings = {"prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf}
     now = datetime.now(timezone.utc).isoformat()
+    _cleanup_old_queue_sources()
     jobs = _read_jobs()
-    job = {"id": job_id, "status": "queued", "created_at": now, "updated_at": now, "settings": settings, "image_path": str(saved_input), "image_name": image.filename or saved_input.name}
+    job = {"id": job_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "settings": settings, "image_path": str(saved_input), "image_name": image.filename or saved_input.name}
     jobs.append(job); _write_jobs(jobs)
     background_tasks.add_task(_run_queued_job, job_id)
     return {"job": job, "message": "Generation added to the local queue."}
@@ -278,7 +324,20 @@ async def enqueue_generation(
 @app.get("/api/v1/generations/queue")
 def get_generation_queue():
     jobs = _read_jobs()
-    return {"items": sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True)}
+    return {"items": sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True), "paused": _queue_paused(), "retention_days": QUEUE_RETENTION_DAYS}
+
+@app.post("/api/v1/generations/queue/pause")
+def pause_generation_queue():
+    _set_queue_paused(True)
+    return {"paused": True, "message": "The active job will finish; pending jobs are paused."}
+
+@app.post("/api/v1/generations/queue/resume")
+def resume_generation_queue(background_tasks: BackgroundTasks):
+    _set_queue_paused(False)
+    pending = [job for job in _read_jobs() if job.get("status") == "queued"]
+    for job in pending:
+        background_tasks.add_task(_run_queued_job, job["id"])
+    return {"paused": False, "scheduled_jobs": len(pending)}
 
 @app.post("/api/v1/generations/queue/{job_id}/cancel")
 def cancel_queued_generation(job_id: str):
@@ -295,11 +354,11 @@ def retry_queued_generation(job_id: str, background_tasks: BackgroundTasks):
     job = next((item for item in _read_jobs() if item.get("id") == job_id), None)
     if not job: raise HTTPException(status_code=404, detail="Queue job not found.")
     if job.get("status") != "failed": raise HTTPException(status_code=409, detail="Only failed jobs can be retried.")
-    image_path = Path(job.get("image_path", ""))
-    if not image_path.is_file(): raise HTTPException(status_code=410, detail="Original queued image is no longer available.")
+    image_path = Path(job.get("image_path") or "")
+    if not image_path.is_file(): raise HTTPException(status_code=410, detail="Original queued image is no longer available. Upload it again and submit a new job.")
     new_id = uuid.uuid4().hex[:12]
     now = datetime.now(timezone.utc).isoformat()
-    retry = {**job, "id": new_id, "status": "queued", "created_at": now, "updated_at": now, "started_at": None, "finished_at": None, "error": None, "result": None, "retry_of": job_id}
+    retry = {**job, "id": new_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "started_at": None, "finished_at": None, "error": None, "error_type": None, "failure_hint": None, "result": None, "source_cleaned": False, "retry_of": job_id}
     jobs = _read_jobs(); jobs.append(retry); _write_jobs(jobs)
     background_tasks.add_task(_run_queued_job, new_id)
     return {"job": retry}

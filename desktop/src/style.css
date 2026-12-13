@@ -182,3 +182,4 @@
 .queue-status.cancelled{opacity:.65}
 .queue-actions{display:flex;gap:8px}
 @media(max-width:650px){.queue-item{align-items:flex-start;flex-wrap:wrap}.queue-job-main{flex-basis:calc(100% - 90px)}.queue-status{order:2}.queue-actions{margin-left:auto;order:3}}
+.queue-progress{height:5px;overflow:hidden;border-radius:99px;background:rgba(148,163,184,.16);margin-top:5px;max-width:420px}.queue-progress span{display:block;height:100%;border-radius:99px;background:var(--accent,#8b7cf6);transition:width .2s ease}.queue-paused-note,.queue-retention-note{display:block;color:var(--muted,#9ca3af);font-size:11px;margin:10px 0}.queue-job-details{margin-top:5px;font-size:11px;color:var(--muted,#9ca3af)}.queue-job-details summary{cursor:pointer;width:max-content}.queue-job-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;padding:10px;border-radius:8px;background:rgba(0,0,0,.2);color:var(--text,#e5e7eb)}
