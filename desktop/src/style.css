@@ -203,3 +203,14 @@
 .engine-card-main b{font-size:12px}.engine-card-main span,.engine-card-meta span,.generation-engine-card p,.engine-advisory{font-size:10px;color:#9298a8;line-height:1.5}
 .engine-card-meta{justify-content:space-between;flex-wrap:wrap;margin:12px 0 5px;padding-top:10px;border-top:1px solid #303747}
 .engine-card-meta b{color:#d9d2ff}.generation-engine-card p{margin:7px 0}.engine-advisory.warning{color:#dfbd82}
+
+/* v0.6.0: clear workflow readiness and beginner-friendly unavailable states */
+.mode-card{padding-right:24px;min-height:88px}
+.mode-availability{display:inline-flex;margin-top:6px;padding:3px 6px;border-radius:5px;background:rgba(196,153,91,.12);color:#d7b783;font-size:8px;font-weight:600;letter-spacing:.2px}
+.mode-availability.ready{background:rgba(86,194,143,.12);color:#80d5aa}
+.workflow-unavailable{display:flex;align-items:flex-start;gap:13px;margin-top:18px;padding:16px;border:1px solid #51442f;border-radius:10px;background:rgba(185,133,65,.07)}
+.workflow-unavailable-icon{width:34px;height:34px;flex-shrink:0;display:grid;place-items:center;border-radius:8px;background:rgba(195,150,85,.14);color:#d9b77e}
+.workflow-unavailable b{display:block;color:#ead7b5;font-size:11px}
+.workflow-unavailable p{margin:6px 0;color:#b9ad98;font-size:10px;line-height:1.55}
+.workflow-unavailable small{display:block;color:#8e877b;font-size:9px;line-height:1.55}
+@media(max-width:500px){.mode-card{padding-right:10px}.mode-availability{font-size:7px}}
