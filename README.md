@@ -232,3 +232,14 @@ Restoring a preset restores the generation settings. The saved asset IDs remain 
 - Queue records and their source images are stored under the configured local output directory.
 
 Limitations: cancellation is available only before a job starts; an active FramePack inference cannot be interrupted safely by this queue adapter. Queue processing is local to the running backend process; after an unexpected backend shutdown, jobs left in `running` state are not automatically resumed.
+
+
+## v0.5.4 — Queue workflow improvements
+
+- Pause or resume pending queue processing. A generation already running is allowed to finish; pausing does not attempt to interrupt FramePack inference.
+- Inspect each job's saved prompt and full generation settings from the queue.
+- Show honest workflow stages and stage-based progress for preparation and output saving. During FramePack inference, progress remains indeterminate because the current connector does not provide progress callbacks. No ETA is fabricated.
+- Preserve structured failure diagnostics, including exception type and actionable troubleshooting guidance.
+- Automatically remove source-image uploads for completed, failed, or cancelled jobs after 30 days. Job history metadata is retained; an old failed job whose source was cleaned cannot be retried.
+
+Queue controls are available at `POST /api/v1/generations/queue/pause` and `POST /api/v1/generations/queue/resume`. The queue status response now includes the paused state and source-retention period.
