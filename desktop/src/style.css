@@ -71,3 +71,21 @@
 .setting-field .duration-input{width:100%;background:#0e1118;border:1px solid #303544;color:#dfe1e9;border-radius:7px;padding:9px;font-size:10px;margin:0;outline:none}
 .setting-field .duration-input:focus{border-color:#8068cb}
 .setting-field .duration-help{display:block;color:#737a8a;font-size:9px;line-height:1.4;margin-top:6px}
+
+
+/* v0.4.5 multi-image reference picker and compact creation cards */
+.reference-block{margin-top:14px}
+.reference-row{margin-top:0}
+.reference-input{display:none}
+.reference-thumbnails{display:flex;flex-wrap:wrap;gap:9px;margin-top:11px}
+.reference-thumb{position:relative;width:76px;min-width:0}
+.reference-thumb img{display:block;width:76px;height:76px;object-fit:cover;border:1px solid #343949;border-radius:8px;background:#11141b}
+.reference-thumb>button{position:absolute;right:4px;top:4px;width:21px;height:21px;border:1px solid rgba(255,255,255,.2);border-radius:50%;display:grid;place-items:center;background:rgba(10,12,18,.86);color:#fff;padding:0;cursor:pointer}
+.reference-thumb>span{display:block;margin-top:4px;color:#8d94a4;font-size:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reference-note{margin:8px 0 0;color:#818898;font-size:9px;line-height:1.45}
+.creation-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),240px));gap:14px;align-items:start;margin-top:12px}
+.creation-card{width:240px;max-width:100%;min-width:0;overflow:hidden;border:1px solid #303544;border-radius:10px;background:#11141b}
+.creation-card video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#080a0f}
+.creation-card-info{display:flex;flex-direction:column;gap:8px;padding:10px}
+.creation-card-info b{font-size:10px;color:#e2e5ed;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.creation-card-info a{display:inline-flex;align-items:center;gap:6px;width:max-content;color:#b9a7ff;text-decoration:none;font-size:9px}
