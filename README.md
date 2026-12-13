@@ -483,3 +483,14 @@ The launch command is optional for each engine. If the service is already runnin
 - `POST /api/v1/engines/release` — release the active engine if LocalAIStudio owns its process.
 
 Only FramePack and ComfyUI are managed as separate processes. Because Text-to-Video and Video-to-Video share ComfyUI, changing between those two tabs stops and relaunches the same ComfyUI process to unload the previous workflow runtime. Actual VRAM release depends on the engine exiting cleanly and its model/runtime implementation.
+
+
+## v0.6.4 — Engine Manager
+
+- Added an Engine Manager workspace for FramePack and ComfyUI with manual Start/Stop controls, reachability, process ownership, PID, process-tree RAM, per-process VRAM where NVIDIA reports compute PIDs, CPU, launch configuration state, and startup logs.
+- Added system RAM and NVIDIA VRAM/GPU telemetry to the Engine Manager. VRAM is device-wide, not an exact per-engine measurement.
+- Added backend endpoints: `GET /api/v1/engines/manager`, `POST /api/v1/engines/{engine_id}/start`, `POST /api/v1/engines/{engine_id}/stop`, and `GET /api/v1/engines/{engine_id}/logs`.
+- Engine stdout/stderr from processes launched by LocalAIStudio is written to rotating-by-overwrite per-engine log files in the system temporary directory (`localai-studio-engine-logs`). The UI shows the last 100 lines.
+- Process RAM aggregates the tracked launcher and its child processes where psutil can inspect them. Per-process VRAM is matched against NVIDIA compute-process PIDs when nvidia-smi exposes them; otherwise it is shown as unavailable. Externally launched processes are detected but never stopped or logged by LocalAIStudio.
+- Start/Stop operations serialize behind the generation queue lock so an active generation is not terminated mid-run.
+- Only processes launched by LocalAIStudio are stopped automatically. Configure `FRAMEPACK_LAUNCH_COMMAND`, `FRAMEPACK_WORKDIR`, `COMFYUI_LAUNCH_COMMAND`, and `COMFYUI_WORKDIR` for automatic startup.

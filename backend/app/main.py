@@ -13,7 +13,7 @@ import uuid
 from starlette.concurrency import run_in_threadpool
 from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
 from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video, generate_text_to_video as generate_comfyui_text_video, generate_video_to_video as generate_comfyui_video_to_video
-from app.services.engine_manager import activate_engine, release_engine, engine_manager_status, shutdown_managed_engines
+from app.services.engine_manager import activate_engine, release_engine, engine_manager_status, engine_log, shutdown_managed_engines
 from app.api.models import router as models_router
 
 app = FastAPI(title="Local AI Studio API", version="0.1.0")
@@ -357,6 +357,31 @@ async def activate_inference_engine(engine_id: str, workflow_id: str = "image_to
 async def release_inference_engine():
     async with _QUEUE_LOCK:
         return await run_in_threadpool(release_engine)
+
+@app.post("/api/v1/engines/{engine_id}/start")
+async def start_managed_engine(engine_id: str):
+    if engine_id not in {"framepack-service", "comfyui-service"}:
+        raise HTTPException(status_code=404, detail="Unknown inference engine.")
+    async with _QUEUE_LOCK:
+        result = await run_in_threadpool(activate_engine, engine_id, "engine_manager")
+    if not result.get("started"):
+        raise HTTPException(status_code=503, detail=result.get("message", "Could not start inference engine."))
+    return result
+
+@app.post("/api/v1/engines/{engine_id}/stop")
+async def stop_managed_engine(engine_id: str):
+    if engine_id not in {"framepack-service", "comfyui-service"}:
+        raise HTTPException(status_code=404, detail="Unknown inference engine.")
+    async with _QUEUE_LOCK:
+        result = await run_in_threadpool(release_engine, engine_id)
+    return result
+
+@app.get("/api/v1/engines/{engine_id}/logs")
+def get_engine_logs(engine_id: str, lines: int = 120):
+    try:
+        return engine_log(engine_id, lines)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 @app.on_event("shutdown")
 def stop_managed_inference_engines():

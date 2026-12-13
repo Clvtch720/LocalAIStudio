@@ -5,6 +5,8 @@ import shlex
 import subprocess
 import threading
 import time
+import tempfile
+from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -32,6 +34,9 @@ _PROCESSES: dict[str, subprocess.Popen] = {}
 _ACTIVE_ENGINE: str | None = None
 _ACTIVE_WORKFLOW: str | None = None
 _LAST_ERROR: dict[str, str] = {}
+_LOG_DIR = Path(tempfile.gettempdir()) / "localai-studio-engine-logs"
+_LOG_DIR.mkdir(parents=True, exist_ok=True)
+_LOG_HANDLES: dict[str, Any] = {}
 
 
 def _reachable(engine_id: str, timeout: float = 1.5) -> bool:
@@ -61,7 +66,15 @@ def _start(engine_id: str, wait_seconds: float = 45.0) -> dict[str, Any]:
     if not command:
         return {"started": False, "managed": False, "message": f"{config['name']} is offline and no launch command is configured. Set the {engine_id.split('-')[0].upper()}_LAUNCH_COMMAND environment variable."}
     try:
-        kwargs: dict[str, Any] = {"cwd": config["cwd"] or None, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        log_path = _LOG_DIR / f"{engine_id}.log"
+        if log_path.exists() and log_path.stat().st_size > 5 * 1024 * 1024:
+            backup = log_path.with_suffix(".log.1")
+            if backup.exists():
+                backup.unlink()
+            log_path.replace(backup)
+        log_handle = open(log_path, "a", encoding="utf-8", buffering=1)
+        _LOG_HANDLES[engine_id] = log_handle
+        kwargs: dict[str, Any] = {"cwd": config["cwd"] or None, "stdout": log_handle, "stderr": subprocess.STDOUT}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
         else:
@@ -107,6 +120,9 @@ def _stop(engine_id: str) -> dict[str, Any]:
             process.kill()
             process.wait(timeout=3)
         _PROCESSES.pop(engine_id, None)
+        handle = _LOG_HANDLES.pop(engine_id, None)
+        if handle:
+            handle.close()
         return {"stopped": True, "managed": True, "message": f"LocalAIStudio stopped its {config['name']} process."}
     except Exception as exc:
         _LAST_ERROR[engine_id] = str(exc)
@@ -157,6 +173,33 @@ def engine_manager_status() -> dict[str, Any]:
             process = _PROCESSES.get(engine_id)
             managed_running = bool(process and process.poll() is None)
             reachable = _reachable(engine_id, timeout=0.5)
+            process_memory_mb = None
+            process_cpu_percent = None
+            process_vram_mb = None
+            process_pids = set()
+            if managed_running:
+                try:
+                    import psutil
+                    measured = psutil.Process(process.pid)
+                    descendants = measured.children(recursive=True)
+                    process_pids = {process.pid, *(child.pid for child in descendants)}
+                    process_memory_mb = round((measured.memory_info().rss + sum(child.memory_info().rss for child in descendants if child.is_running())) / (1024 * 1024), 1)
+                    process_cpu_percent = measured.cpu_percent(interval=None)
+                except Exception:
+                    process_pids = {process.pid}
+            if process_pids:
+                try:
+                    raw_gpu_processes = subprocess.check_output(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], text=True, timeout=3)
+                    allocated = 0
+                    for line in raw_gpu_processes.splitlines():
+                        parts = [part.strip() for part in line.split(",", 1)]
+                        if len(parts) == 2 and parts[0].isdigit() and int(parts[0]) in process_pids:
+                            digits = "".join(ch for ch in parts[1] if ch.isdigit())
+                            if digits:
+                                allocated += int(digits)
+                    process_vram_mb = allocated
+                except Exception:
+                    pass
             engines.append({
                 "id": engine_id,
                 "name": config["name"],
@@ -164,10 +207,33 @@ def engine_manager_status() -> dict[str, Any]:
                 "reachable": reachable,
                 "managed": managed_running,
                 "pid": process.pid if managed_running else None,
+                "process_memory_mb": process_memory_mb,
+                "process_vram_mb": process_vram_mb,
+                "process_cpu_percent": process_cpu_percent,
                 "launch_configured": bool(config["command"]),
                 "error": _LAST_ERROR.get(engine_id),
             })
-        return {"active_engine": _ACTIVE_ENGINE, "active_workflow": _ACTIVE_WORKFLOW, "engines": engines, "policy": "Only processes launched by LocalAIStudio are stopped automatically."}
+        system_memory = None
+        try:
+            import psutil
+            vm = psutil.virtual_memory()
+            system_memory = {"total_mb": round(vm.total / 1048576), "used_mb": round(vm.used / 1048576), "available_mb": round(vm.available / 1048576), "percent": vm.percent}
+        except Exception:
+            pass
+        return {"active_engine": _ACTIVE_ENGINE, "active_workflow": _ACTIVE_WORKFLOW, "engines": engines, "system_memory": system_memory, "policy": "Only processes launched by LocalAIStudio are stopped automatically."}
+
+
+def engine_log(engine_id: str, max_lines: int = 120) -> dict[str, Any]:
+    if engine_id not in ENGINE_CONFIG:
+        raise ValueError(f"Unknown inference engine: {engine_id}")
+    path = _LOG_DIR / f"{engine_id}.log"
+    if not path.exists():
+        return {"engine_id": engine_id, "lines": [], "message": "No LocalAIStudio launch log is available. External process logs are not accessible."}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-max(1, min(max_lines, 300)):]
+        return {"engine_id": engine_id, "lines": lines}
+    except OSError as exc:
+        return {"engine_id": engine_id, "lines": [], "message": str(exc)}
 
 
 def shutdown_managed_engines() -> None:
