@@ -210,3 +210,14 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Exposes the supported FramePack advanced controls and sends their values to the existing generation API.
 - Existing projects remain compatible. If a project has no saved start-image asset ID, the app attempts to restore the source image from its most recent linked generation.
 - Important connector limitation: the current FramePack `/process` contract accepts one starting image. Additional reference images are persisted and restored in the UI, but are not yet consumed by the current FramePack connector. Aspect ratio and resolution remain saved project preferences; the current FramePack connector does not apply them to inference.
+
+
+## v0.5.2 — Generation presets and project version history
+
+- Save multiple named snapshots of a project's current generation configuration.
+- Each preset stores prompts, mode, duration, aspect ratio, resolution, advanced FramePack controls, and linked source/reference asset IDs.
+- View snapshots in reverse chronological order with timestamps and a short settings summary.
+- Restore a preset to the active project settings, or delete an obsolete preset.
+- Presets are stored in the existing local `projects.json` project data, so no additional database or service is required.
+
+Restoring a preset restores the generation settings. The saved asset IDs remain part of the preset; if you need the source/reference files loaded into the Generate upload controls, reopen the project after restoring. This version still does not add multi-reference conditioning to FramePack inference.

@@ -151,3 +151,18 @@
 .advanced-controls input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:8px 9px;border:1px solid #303544;background:#0e1118;color:#e3e5ec;border-radius:6px;font-size:10px}
 .advanced-controls .toggle-setting{flex-direction:row;align-items:center;gap:8px;padding:8px 0}
 .advanced-controls input[type=checkbox]{accent-color:#9274e5}
+
+
+/* v0.5.2 generation preset history */
+.project-presets { margin: 22px 0; padding: 20px; border: 1px solid var(--border, #2b3040); border-radius: 16px; background: var(--panel, rgba(255,255,255,.02)); }
+.project-presets .project-assets-heading { align-items: center; }
+.preset-create { display: flex; align-items: center; gap: 8px; min-width: min(440px, 100%); }
+.preset-create input { min-width: 0; flex: 1; }
+.preset-list { display: grid; gap: 10px; margin-top: 14px; }
+.preset-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px; border: 1px solid var(--border, #2b3040); border-radius: 12px; background: rgba(0,0,0,.10); }
+.preset-card-info { min-width: 0; display: grid; gap: 5px; }
+.preset-card-info b { overflow-wrap: anywhere; }
+.preset-card-info span, .preset-card-info small { color: var(--muted, #9aa1b2); font-size: 12px; }
+.preset-card-info p { margin: 2px 0 0; color: var(--muted, #9aa1b2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 680px; }
+.preset-actions { display: flex; flex-shrink: 0; gap: 8px; }
+@media (max-width: 720px) { .preset-card, .project-presets .project-assets-heading { align-items: stretch; flex-direction: column; } .preset-create { min-width: 0; } .preset-actions { justify-content: flex-start; } }
