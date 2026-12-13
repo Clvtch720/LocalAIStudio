@@ -33,6 +33,14 @@ function App() {
   const [negative, setNegative] = useState('Flicker, heavy blur, warped geometry, unwanted artifacts.');
   const [file, setFile] = useState<File | null>(null);
   const [references, setReferences] = useState<File[]>([]);
+  const [startImageAssetId, setStartImageAssetId] = useState('');
+  const [referenceAssetIds, setReferenceAssetIds] = useState<string[]>([]);
+  const [seed, setSeed] = useState('31337');
+  const [steps, setSteps] = useState('25');
+  const [cfg, setCfg] = useState('1.0');
+  const [guidanceScale, setGuidanceScale] = useState('10');
+  const [teaCache, setTeaCache] = useState(true);
+  const [mp4Crf, setMp4Crf] = useState('16');
   const referenceInput = useRef<HTMLInputElement>(null);
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [busy, setBusy] = useState(false);
@@ -80,14 +88,29 @@ function App() {
   async function createProject() { if(!projectName.trim()){setSystemError('Enter a project name.');return;} try { const r=await fetch('http://127.0.0.1:8765/api/v1/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:projectName,description:projectDescription})}); const d=await r.json();if(!r.ok)throw new Error(d.detail||'Could not create project.');setProjectName('');setProjectDescription('');setSystemError('');await loadProjects();}catch(e){setSystemError(e instanceof Error?e.message:'Could not create project.');} }
   async function saveToProject() {
     if (!selectedProjectId) { setNotice('Choose a project before saving.'); return; }
-    const latestCreation = creations.find(item => item.id === latestGenerationId) || creations.find(item => item.filename === videoName);
-    const generationId = latestGenerationId || latestCreation?.id;
-    const payload = { settings: { mode, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution }, ...(generationId ? { generation_id: generationId } : {}) };
     try {
-      const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.detail || 'Could not save to project.');
-      setActiveProject(data); if (generationId) { try { const detail = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`); if (detail.ok) { const p = await detail.json(); setProjectCreations((p.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` }))); } } catch {} } setNotice(generationId ? `Saved settings and latest creation to “${data.name}”.` : `Saved settings to “${data.name}”. Generate a video to add media to this project.`); await loadProjects();
+      let savedStartId = startImageAssetId;
+      let savedReferenceIds = [...referenceAssetIds];
+      const pending: File[] = [];
+      const roles: ({ kind: 'start' } | { kind: 'reference'; referenceIndex: number })[] = [];
+      if (file && !savedStartId) { pending.push(file); roles.push({ kind: 'start' }); }
+      references.forEach((item, index) => { if (!savedReferenceIds[index]) { pending.push(item); roles.push({ kind: 'reference', referenceIndex: index }); } });
+      if (pending.length) {
+        const body = new FormData(); pending.forEach(item => body.append('files', item)); body.append('folder', 'Generation Inputs');
+        const upload = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}/assets`, { method: 'POST', body });
+        const uploaded = await upload.json(); if (!upload.ok) throw new Error(uploaded.detail || 'Could not save source/reference assets.');
+        (uploaded.items || []).forEach((asset: any, index: number) => { const role = roles[index]; if (role.kind === 'start') savedStartId = asset.id; else savedReferenceIds[role.referenceIndex] = asset.id; });
+        setStartImageAssetId(savedStartId); setReferenceAssetIds(savedReferenceIds); await loadProjectAssets(selectedProjectId);
+      }
+      const latestCreation = creations.find(item => item.id === latestGenerationId) || creations.find(item => item.filename === videoName);
+      const generationId = latestGenerationId || latestCreation?.id;
+      const settings = { mode, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution, seed, steps, cfg, guidance_scale: guidanceScale, use_teacache: teaCache, mp4_crf: mp4Crf, start_image_asset_id: savedStartId, reference_asset_ids: savedReferenceIds };
+      const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings, ...(generationId ? { generation_id: generationId } : {}) }) });
+      const data = await r.json(); if (!r.ok) throw new Error(data.detail || 'Could not save to project.');
+      setActiveProject(data);
+      const detail = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`);
+      if (detail.ok) { const project = await detail.json(); setProjectCreations((project.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` }))); }
+      setNotice(`Saved project settings${file ? ', starting image' : ''}${references.length ? ' and reference images' : ''}${generationId ? ', and latest video' : ''} to “${data.name}”.`); await loadProjects();
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not save to project.'); }
   }
   async function selectProject(projectId: string) {
@@ -108,8 +131,11 @@ function App() {
   async function openProject(project:any) {
     try { const response = await fetch(`http://127.0.0.1:8765/api/v1/projects/${project.id}`); if (response.ok) project = await response.json(); } catch {}
     setActiveProject(project); setSelectedProjectId(project.id);
-    setProjectCreations((project.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` }))); 
-    await loadProjectAssets(project.id);
+    setProjectCreations((project.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` })));
+    const assetsResponse = await fetch(`http://127.0.0.1:8765/api/v1/projects/${project.id}/assets`);
+    const assetData = assetsResponse.ok ? await assetsResponse.json() : { items: [] };
+    const assets = assetData.items || [];
+    setProjectAssets(assets.map((a: any) => ({ ...a, url: `http://127.0.0.1:8765${a.url}` })));
     const settings = project.settings || {};
     if (settings.mode && modes.some(m => m.name === settings.mode)) setMode(settings.mode);
     if (typeof settings.prompt === 'string') setPrompt(settings.prompt);
@@ -117,7 +143,29 @@ function App() {
     if (settings.duration_seconds != null) setDuration(String(settings.duration_seconds));
     if (settings.aspect_ratio) setRatio(settings.aspect_ratio);
     if (settings.resolution) setResolution(settings.resolution);
-    setFile(null); setReferences([]); setNotice(`Project “${project.name}” loaded. Add its source image again if needed, then continue generating.`);
+    if (settings.seed != null) setSeed(String(settings.seed));
+    if (settings.steps != null) setSteps(String(settings.steps));
+    if (settings.cfg != null) setCfg(String(settings.cfg));
+    if (settings.guidance_scale != null) setGuidanceScale(String(settings.guidance_scale));
+    if (settings.use_teacache != null) setTeaCache(Boolean(settings.use_teacache));
+    if (settings.mp4_crf != null) setMp4Crf(String(settings.mp4_crf));
+    const startAsset = assets.find((a: any) => a.id === settings.start_image_asset_id);
+    if (startAsset) {
+      try { const r = await fetch(`http://127.0.0.1:8765${startAsset.url}`); if (!r.ok) throw new Error(); const blob = await r.blob(); setFile(new File([blob], startAsset.name, { type: startAsset.content_type || blob.type || 'image/png' })); setStartImageAssetId(startAsset.id); }
+      catch { setFile(null); setStartImageAssetId(''); }
+    } else {
+      const prior = project.generations?.[0];
+      if (prior?.start_image) { try { const r = await fetch(`http://127.0.0.1:8765${prior.start_image}`); if (r.ok) { const blob = await r.blob(); setFile(new File([blob], 'project-start-image.png', { type: blob.type || 'image/png' })); } else setFile(null); } catch { setFile(null); } }
+      else setFile(null);
+      setStartImageAssetId('');
+    }
+    const restoredRefs: File[] = []; const restoredRefIds: string[] = [];
+    for (const id of (settings.reference_asset_ids || [])) {
+      const asset = assets.find((a: any) => a.id === id); if (!asset || !asset.content_type?.startsWith('image/')) continue;
+      try { const r = await fetch(`http://127.0.0.1:8765${asset.url}`); if (r.ok) { const blob = await r.blob(); restoredRefs.push(new File([blob], asset.name, { type: asset.content_type || blob.type })); restoredRefIds.push(asset.id); } } catch {}
+    }
+    setReferences(restoredRefs); setReferenceAssetIds(restoredRefIds);
+    setNotice(`Project “${project.name}” loaded. Starting image, references, prompts, and generation settings have been restored where saved.`);
     setActivePage('generate');
   }
   async function loadProjectAssets(projectId: string) {
@@ -160,11 +208,12 @@ function App() {
     if (!list) return;
     const incoming = Array.from(list).filter(item => item.type.startsWith('image/'));
     setReferences(current => [...current, ...incoming].slice(0, 8));
+    setReferenceAssetIds(current => [...current, ...incoming.map(() => '')].slice(0, 8));
     if (incoming.length) setNotice('Reference images added. The current FramePack /process connector still sends only the starting image; extra references are displayed here but are not yet consumed by this FramePack API.');
   }
 
   function selectMode(next: Mode) {
-    setMode(next); setFile(null); setReferences([]); setNotice('');
+    setMode(next); setFile(null); setReferences([]); setStartImageAssetId(''); setReferenceAssetIds([]); setNotice('');
   }
   async function handleGenerate() {
     if (mode !== 'Image to Video') { setNotice('The connected FramePack API currently supports Image to Video only. Select that workflow to generate.'); return; }
@@ -179,6 +228,9 @@ function App() {
     const body = new FormData();
     body.append('image', file); body.append('prompt', prompt); body.append('negative_prompt', negative);
     body.append('duration_seconds', String(durationSeconds));
+    body.append('seed', String(Number(seed) || 31337)); body.append('steps', String(Number(steps) || 25));
+    body.append('cfg', String(Number(cfg) || 1)); body.append('gs', String(Number(guidanceScale) || 10));
+    body.append('use_teacache', String(teaCache)); body.append('mp4_crf', String(Number(mp4Crf) || 16));
     try {
       const response = await fetch('http://127.0.0.1:8765/api/v1/generations', { method: 'POST', body });
       const data = await response.json();
@@ -215,7 +267,7 @@ function App() {
         <div className="workspace-grid">
           <section className="editor-panel">
             <div className="panel-heading"><div><span className="step">01</span><div><h2>Build your scene</h2><p>{modes.find(m => m.name === mode)?.description}</p></div></div><button className="more-btn"><MoreHorizontal size={19}/></button></div>
-            {mode !== 'Text to Video' && <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>{mode === 'Image to Video' ? 'PNG, JPG, WEBP' : 'MP4, MOV, WEBM'}</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => setFile(e.target.files?.[0] || null)}/>{file ? <><div className="file-icon">{startImagePreview ? <img className="start-image-preview" src={startImagePreview} alt="Starting image preview"/> : <Check size={20}/>}</div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null);}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>{mode === 'Image to Video' ? 'Add the image you want to bring to life.' : 'Choose a local video file to process.'}</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div>}
+            {mode !== 'Text to Video' && <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>{mode === 'Image to Video' ? 'PNG, JPG, WEBP' : 'MP4, MOV, WEBM'}</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => { setFile(e.target.files?.[0] || null); setStartImageAssetId(''); }}/>{file ? <><div className="file-icon">{startImagePreview ? <img className="start-image-preview" src={startImagePreview} alt="Starting image preview"/> : <Check size={20}/>}</div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null); setStartImageAssetId('');}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>{mode === 'Image to Video' ? 'Add the image you want to bring to life.' : 'Choose a local video file to process.'}</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div>}
             {mode === 'Image to Video' && <div className="reference-block">
               <div className="reference-row">
                 <div className="field-title"><label>Additional reference images</label><span>Optional · up to 8 images</span></div>
@@ -225,7 +277,7 @@ function App() {
               {referencePreviews.length > 0 && <div className="reference-thumbnails">
                 {referencePreviews.map((item, index) => <div className="reference-thumb" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
                   <img src={item.url} alt={`Reference ${index + 1}`} />
-                  <button type="button" aria-label={`Remove ${item.file.name}`} title="Remove image" onClick={() => setReferences(current => current.filter((_, i) => i !== index))}><X size={12}/></button>
+                  <button type="button" aria-label={`Remove ${item.file.name}`} title="Remove image" onClick={() => { setReferences(current => current.filter((_, i) => i !== index)); setReferenceAssetIds(current => current.filter((_, i) => i !== index)); }}><X size={12}/></button>
                   <span>{item.file.name}</span>
                 </div>)}
               </div>}
@@ -234,7 +286,7 @@ function App() {
             <div className="field-block"><div className="field-title"><label>Positive prompt</label><span>Describe what you want</span></div><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={4} placeholder="Describe the scene, subject, motion, camera, and atmosphere…"/><div className="textarea-footer"><span>Be specific about movement and camera direction.</span><button onClick={() => setPrompt('A cinematic shot, gentle camera movement, natural light, realistic details.')}><Sparkles size={13}/> Example</button></div></div>
             <div className="field-block"><div className="field-title"><label>Negative prompt</label><span>What to avoid</span></div><textarea className="negative" value={negative} onChange={e => setNegative(e.target.value)} rows={2} placeholder="Things you don't want in the result…"/></div>
             <button className="advanced-toggle" onClick={() => setAdvanced(!advanced)}><Settings2 size={16}/> Advanced settings <ChevronDown size={15} className={advanced ? 'rotate' : ''}/><span>Optional</span></button>
-            {advanced && <div className="advanced-box"><div className="field-block"><label>Model</label><select value="framepack" disabled><option value="framepack">FramePack · connected API</option></select></div><div className="advanced-note">FramePack defaults: seed 31337, latent window 9, 25 steps, CFG 1.0, distilled CFG 10, TeaCache enabled, MP4 CRF 16. Advanced per-parameter controls can be added in the next UI pass.</div></div>}
+            {advanced && <div className="advanced-box"><div className="field-block"><label>Model</label><select value="framepack" disabled><option value="framepack">FramePack · connected API</option></select></div><div className="advanced-controls"><label>Seed<input type="number" value={seed} onChange={e=>setSeed(e.target.value)}/></label><label>Steps<input type="number" min="1" max="100" value={steps} onChange={e=>setSteps(e.target.value)}/></label><label>CFG<input type="number" min="0" max="20" step="0.1" value={cfg} onChange={e=>setCfg(e.target.value)}/></label><label>Guidance scale<input type="number" min="0" max="30" step="0.5" value={guidanceScale} onChange={e=>setGuidanceScale(e.target.value)}/></label><label>MP4 quality (CRF)<input type="number" min="0" max="51" value={mp4Crf} onChange={e=>setMp4Crf(e.target.value)}/></label><label className="toggle-setting"><input type="checkbox" checked={teaCache} onChange={e=>setTeaCache(e.target.checked)}/> Use TeaCache</label></div><div className="advanced-note">These FramePack parameters are sent to the local generation API and saved with the active project.</div></div>}
           </section>
           <aside className="settings-panel"><div className="panel-heading compact"><div><span className="step">02</span><div><h2>Output settings</h2><p>Choose your video format</p></div></div></div>
             <div className="setting-field"><label htmlFor="video-duration">Duration (seconds)</label><input id="video-duration" className="duration-input" type="number" min={1} max={120} step={1} inputMode="numeric" value={duration} onChange={e => setDuration(e.target.value)} aria-describedby="duration-help" /><span id="duration-help" className="duration-help">Enter any whole number from 1 to 120 seconds.</span></div>
