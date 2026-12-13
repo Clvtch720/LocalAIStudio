@@ -24,6 +24,7 @@ PROJECTS_FILE = OUTPUT_DIR / "projects.json"
 PROJECT_ASSETS_DIR = OUTPUT_DIR / "project-assets"
 JOBS_FILE = OUTPUT_DIR / "generation-jobs.json"
 QUEUE_STATE_FILE = OUTPUT_DIR / "generation-queue-state.json"
+PROFILES_FILE = OUTPUT_DIR / "generation-profiles.json"
 QUEUE_RETENTION_DAYS = 30
 JOB_UPLOAD_DIR = UPLOAD_DIR / "queued"
 JOB_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -58,6 +59,76 @@ class GenerateRequest(BaseModel):
     resolution: Literal["480p", "720p", "1080p"] = "480p"
 
 
+
+
+class GenerationProfileRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    settings: dict = Field(default_factory=dict)
+
+def _read_profiles():
+    try:
+        data = json.loads(PROFILES_FILE.read_text(encoding="utf-8")) if PROFILES_FILE.exists() else []
+        return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        return []
+
+def _write_profiles(items):
+    temp = PROFILES_FILE.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    temp.replace(PROFILES_FILE)
+
+@app.get("/api/v1/generation-profiles")
+def list_generation_profiles():
+    return {"items": sorted(_read_profiles(), key=lambda item: item.get("updated_at", item.get("created_at", "")), reverse=True)}
+
+@app.post("/api/v1/generation-profiles")
+def create_generation_profile(request: GenerationProfileRequest):
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Profile name cannot be blank.")
+    if len(request.settings) > 60:
+        raise HTTPException(status_code=422, detail="Profile contains too many settings.")
+    now = datetime.now(timezone.utc).isoformat()
+    profile = {"id": uuid.uuid4().hex[:12], "name": name, "description": request.description.strip(), "settings": request.settings, "created_at": now, "updated_at": now}
+    items = _read_profiles()
+    if any(item.get("name", "").casefold() == name.casefold() for item in items):
+        raise HTTPException(status_code=409, detail="A profile with this name already exists.")
+    items.insert(0, profile); _write_profiles(items)
+    return profile
+
+@app.put("/api/v1/generation-profiles/{profile_id}")
+def update_generation_profile(profile_id: str, request: GenerationProfileRequest):
+    items = _read_profiles()
+    target = next((item for item in items if item.get("id") == profile_id), None)
+    if not target: raise HTTPException(status_code=404, detail="Generation profile not found.")
+    name = request.name.strip()
+    if not name: raise HTTPException(status_code=422, detail="Profile name cannot be blank.")
+    if any(item.get("id") != profile_id and item.get("name", "").casefold() == name.casefold() for item in items):
+        raise HTTPException(status_code=409, detail="A profile with this name already exists.")
+    target.update({"name": name, "description": request.description.strip(), "settings": request.settings, "updated_at": datetime.now(timezone.utc).isoformat()})
+    _write_profiles(items); return target
+
+@app.delete("/api/v1/generation-profiles/{profile_id}")
+def delete_generation_profile(profile_id: str):
+    items = _read_profiles(); updated = [item for item in items if item.get("id") != profile_id]
+    if len(updated) == len(items): raise HTTPException(status_code=404, detail="Generation profile not found.")
+    _write_profiles(updated); return {"deleted": True, "id": profile_id}
+
+@app.post("/api/v1/generation-profiles/import")
+def import_generation_profiles(payload: dict):
+    incoming = payload.get("profiles") if isinstance(payload, dict) else None
+    if not isinstance(incoming, list) or not incoming or len(incoming) > 50:
+        raise HTTPException(status_code=422, detail="Provide between 1 and 50 profiles in a profiles array.")
+    items = _read_profiles(); names = {item.get("name", "").casefold() for item in items}; imported = 0; skipped = 0
+    for raw in incoming:
+        if not isinstance(raw, dict): skipped += 1; continue
+        name = str(raw.get("name", "")).strip()[:80]; settings = raw.get("settings", {})
+        if not name or not isinstance(settings, dict) or name.casefold() in names: skipped += 1; continue
+        now = datetime.now(timezone.utc).isoformat()
+        items.insert(0, {"id": uuid.uuid4().hex[:12], "name": name, "description": str(raw.get("description", ""))[:300], "settings": settings, "created_at": now, "updated_at": now})
+        names.add(name.casefold()); imported += 1
+    _write_profiles(items); return {"imported": imported, "skipped": skipped}
 
 
 def _read_jobs():

@@ -266,3 +266,14 @@ All history and output management remains local to the configured LocalAIStudio 
 - Add `POST /api/v1/generations/history/bulk-folder` to assign a folder label to up to 100 generation records. Folder labels are metadata only; the physical output directory remains unchanged.
 
 The library reports the size of generated MP4 files. It does not recursively scan arbitrary files in the output directory, and this release does not create physical subdirectories or generate separate poster images.
+
+
+## v0.5.7 — Generation workflow profiles
+
+- Save reusable, named generation profiles from the current Generate setup, including prompts, mode, duration, aspect ratio, resolution, seed, steps, CFG, guidance scale, TeaCache, MP4 CRF, and project asset references.
+- Apply a profile to restore its saved configuration in the Generate workspace. A starting image must be selected again if its referenced project asset is unavailable; profiles do not duplicate or embed media files.
+- Export individual profiles as portable JSON and import profile JSON files. Duplicate names are skipped during import.
+- Manage local profiles with list, create, update, delete, and import API endpoints under `/api/v1/generation-profiles`.
+- Profiles are global to this local installation, independent of project-specific presets, and stored in `outputs/generation-profiles.json`.
+
+Profile application restores settings and saved asset identifiers only; it does not automatically load project media or change the active project. Resolution and aspect ratio remain saved configuration metadata and are not currently applied by the FramePack inference connector.
