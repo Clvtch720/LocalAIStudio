@@ -20,6 +20,14 @@ UPLOAD_DIR = Path(tempfile.gettempdir()) / "localai-studio-uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 HISTORY_FILE = OUTPUT_DIR / "history.json"
 PROJECTS_FILE = OUTPUT_DIR / "projects.json"
+PROJECT_ASSETS_DIR = OUTPUT_DIR / "project-assets"
+PROJECT_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+MAX_PROJECT_ASSET_BYTES = 100 * 1024 * 1024
+ALLOWED_PROJECT_ASSET_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".mp4": "video/mp4", ".mov": "video/quicktime",
+    ".webm": "video/webm", ".gif": "image/gif",
+}
 
 app.add_middleware(
     CORSMiddleware,
@@ -288,6 +296,126 @@ def get_project(project_id: str):
     project["generations"] = [item for item in history if item.get("id") in ids and (OUTPUT_DIR / Path(item.get("filename", "")).name).is_file()]
     return project
 
+def _read_projects():
+    try:
+        items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
+    except (json.JSONDecodeError, OSError):
+        items = []
+    return items if isinstance(items, list) else []
+
+
+def _write_projects(items):
+    temp = PROJECTS_FILE.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    temp.replace(PROJECTS_FILE)
+
+
+def _find_project(items, project_id):
+    project = next((item for item in items if item.get("id") == project_id), None)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    project.setdefault("assets", [])
+    return project
+
+
+@app.get("/api/v1/projects/{project_id}/assets")
+def list_project_assets(project_id: str):
+    project = _find_project(_read_projects(), project_id)
+    assets = []
+    for asset in project.get("assets", []):
+        stored = Path(asset.get("stored_name", "")).name
+        if stored and (PROJECT_ASSETS_DIR / project_id / stored).is_file():
+            assets.append({**asset, "url": f"/api/v1/projects/{project_id}/assets/{asset['id']}/file"})
+    return {"items": assets, "folders": sorted({a.get("folder", "General") for a in assets})}
+
+
+@app.post("/api/v1/projects/{project_id}/assets")
+async def upload_project_assets(project_id: str, files: list[UploadFile] = File(...), folder: str = Form("General")):
+    items = _read_projects()
+    project = _find_project(items, project_id)
+    folder_name = (folder or "General").strip()[:80] or "General"
+    project_dir = PROJECT_ASSETS_DIR / project_id
+    project_dir.mkdir(parents=True, exist_ok=True)
+    added = []
+    for upload in files:
+        original = Path(upload.filename or "asset").name
+        suffix = Path(original).suffix.lower()
+        if suffix not in ALLOWED_PROJECT_ASSET_TYPES:
+            raise HTTPException(status_code=400, detail=f"Unsupported asset type: {suffix or 'unknown'}. Use PNG, JPG, WEBP, GIF, MP4, MOV, or WEBM.")
+        content = await upload.read(MAX_PROJECT_ASSET_BYTES + 1)
+        if not content:
+            continue
+        if len(content) > MAX_PROJECT_ASSET_BYTES:
+            raise HTTPException(status_code=413, detail=f"{original} exceeds the 100 MB per-file limit.")
+        asset_id = uuid.uuid4().hex[:16]
+        stored_name = f"{asset_id}{suffix}"
+        target = project_dir / stored_name
+        target.write_bytes(content)
+        asset = {
+            "id": asset_id, "name": original, "stored_name": stored_name,
+            "folder": folder_name, "content_type": ALLOWED_PROJECT_ASSET_TYPES[suffix],
+            "size_bytes": len(content), "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        project.setdefault("assets", []).insert(0, asset)
+        added.append({**asset, "url": f"/api/v1/projects/{project_id}/assets/{asset_id}/file"})
+    project["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_projects(items)
+    return {"items": added}
+
+
+class ProjectAssetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=180)
+    folder: str | None = Field(default=None, max_length=80)
+
+
+@app.patch("/api/v1/projects/{project_id}/assets/{asset_id}")
+def update_project_asset(project_id: str, asset_id: str, request: ProjectAssetUpdate):
+    items = _read_projects()
+    project = _find_project(items, project_id)
+    asset = next((a for a in project.get("assets", []) if a.get("id") == asset_id), None)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Project asset not found.")
+    if request.name is not None:
+        name = Path(request.name.strip()).name
+        if not name or Path(name).name != name:
+            raise HTTPException(status_code=400, detail="A valid asset name is required.")
+        asset["name"] = name
+    if request.folder is not None:
+        asset["folder"] = request.folder.strip()[:80] or "General"
+    project["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_projects(items)
+    return {**asset, "url": f"/api/v1/projects/{project_id}/assets/{asset_id}/file"}
+
+
+@app.delete("/api/v1/projects/{project_id}/assets/{asset_id}")
+def delete_project_asset(project_id: str, asset_id: str):
+    items = _read_projects()
+    project = _find_project(items, project_id)
+    asset = next((a for a in project.get("assets", []) if a.get("id") == asset_id), None)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Project asset not found.")
+    stored = Path(asset.get("stored_name", "")).name
+    if stored:
+        (PROJECT_ASSETS_DIR / project_id / stored).unlink(missing_ok=True)
+    project["assets"] = [a for a in project.get("assets", []) if a.get("id") != asset_id]
+    project["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_projects(items)
+    return {"deleted": True}
+
+
+@app.get("/api/v1/projects/{project_id}/assets/{asset_id}/file")
+def get_project_asset_file(project_id: str, asset_id: str):
+    project = _find_project(_read_projects(), project_id)
+    asset = next((a for a in project.get("assets", []) if a.get("id") == asset_id), None)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Project asset not found.")
+    stored = Path(asset.get("stored_name", "")).name
+    target = PROJECT_ASSETS_DIR / project_id / stored
+    if not stored or not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset file not found.")
+    return FileResponse(target, media_type=asset.get("content_type", "application/octet-stream"), filename=asset.get("name", stored))
+
+
 @app.delete("/api/v1/projects/{project_id}")
 def delete_project(project_id: str):
     try: items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
@@ -295,6 +423,7 @@ def delete_project(project_id: str):
     updated = [item for item in items if item.get("id") != project_id]
     if len(updated) == len(items): raise HTTPException(status_code=404, detail="Project not found.")
     PROJECTS_FILE.write_text(json.dumps(updated, indent=2), encoding="utf-8")
+    shutil.rmtree(PROJECT_ASSETS_DIR / project_id, ignore_errors=True)
     return {"deleted": True}
 
 @app.delete("/api/v1/generations/history/{generation_id}")

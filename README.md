@@ -190,3 +190,13 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Added a project-detail API that resolves the project's linked generation records from local history. Existing v0.4.7/v0.4.8 projects remain compatible; projects without linked media simply show an empty workspace.
 - Deleting a project does not delete its videos or source images. Deleting a generation from History removes the underlying media; stale project links are ignored when the project is opened.
 - Current FramePack pipeline persists the single starting image and generated MP4. Additional reference images remain preview-only and are not yet passed to FramePack or stored as project assets.
+
+
+## v0.5.0 — Project asset management
+
+- Add multiple image and video assets to a project workspace.
+- Organize assets with editable folder labels.
+- Rename, move, preview, and remove individual project assets.
+- Store project assets locally under the configured output directory in `project-assets/`.
+- Enforce supported media extensions and a 100 MB per-file upload limit.
+- Deleting a project removes its project-asset files; deleting an individual asset does not affect other project media or generation history.
