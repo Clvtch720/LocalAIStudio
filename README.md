@@ -243,3 +243,15 @@ Limitations: cancellation is available only before a job starts; an active Frame
 - Automatically remove source-image uploads for completed, failed, or cancelled jobs after 30 days. Job history metadata is retained; an old failed job whose source was cleaned cannot be retried.
 
 Queue controls are available at `POST /api/v1/generations/queue/pause` and `POST /api/v1/generations/queue/resume`. The queue status response now includes the paused state and source-retention period.
+
+
+## v0.5.5 — Generation history & output management
+
+- Search saved generations by filename, prompt text, or saved output path.
+- Sort history by newest, oldest, longest duration, or shortest duration.
+- Select visible items or individual videos, then bulk-delete selected MP4s and their saved starting images.
+- Keep individual deletion available, with a confirmation before media is permanently removed.
+- Improve history cards with prompt previews, duration, timestamps, and selectable states.
+- Add `POST /api/v1/generations/history/bulk-delete` with validation for up to 100 generation IDs per request.
+
+All history and output management remains local to the configured LocalAIStudio output directory. Bulk deletion is permanent; it does not delete project records, and stale project links continue to be ignored by the existing project history resolver.
