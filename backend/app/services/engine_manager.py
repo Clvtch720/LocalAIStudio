@@ -166,6 +166,73 @@ def release_engine(engine_id: str | None = None) -> dict[str, Any]:
         return {"released": bool(result.get("stopped")), **result}
 
 
+
+def _system_memory_snapshot() -> dict[str, Any] | None:
+    """Return host RAM telemetry with platform fallbacks when psutil is absent."""
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        return {
+            "total_mb": round(vm.total / 1048576),
+            "used_mb": round(vm.used / 1048576),
+            "available_mb": round(vm.available / 1048576),
+            "percent": float(vm.percent),
+            "source": "psutil",
+        }
+    except Exception:
+        pass
+
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", wintypes.DWORD),
+                    ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MEMORYSTATUSEX()
+            status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                total = int(status.ullTotalPhys)
+                available = int(status.ullAvailPhys)
+                used = max(0, total - available)
+                return {
+                    "total_mb": round(total / 1048576),
+                    "used_mb": round(used / 1048576),
+                    "available_mb": round(available / 1048576),
+                    "percent": round(used / total * 100, 1) if total else 0,
+                    "source": "windows_global_memory_status",
+                }
+        except Exception:
+            pass
+
+    try:
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        total_pages = os.sysconf("SC_PHYS_PAGES")
+        available_pages = os.sysconf("SC_AVPHYS_PAGES")
+        total = int(page_size * total_pages)
+        available = int(page_size * available_pages)
+        used = max(0, total - available)
+        return {
+            "total_mb": round(total / 1048576),
+            "used_mb": round(used / 1048576),
+            "available_mb": round(available / 1048576),
+            "percent": round(used / total * 100, 1) if total else 0,
+            "source": "os_sysconf",
+        }
+    except Exception:
+        return None
+
 def engine_manager_status() -> dict[str, Any]:
     with _LOCK:
         engines = []
@@ -213,14 +280,8 @@ def engine_manager_status() -> dict[str, Any]:
                 "launch_configured": bool(config["command"]),
                 "error": _LAST_ERROR.get(engine_id),
             })
-        system_memory = None
-        try:
-            import psutil
-            vm = psutil.virtual_memory()
-            system_memory = {"total_mb": round(vm.total / 1048576), "used_mb": round(vm.used / 1048576), "available_mb": round(vm.available / 1048576), "percent": vm.percent}
-        except Exception:
-            pass
-        return {"active_engine": _ACTIVE_ENGINE, "active_workflow": _ACTIVE_WORKFLOW, "engines": engines, "system_memory": system_memory, "policy": "Only processes launched by LocalAIStudio are stopped automatically."}
+        system_memory = _system_memory_snapshot()
+        return {"active_engine": _ACTIVE_ENGINE, "active_workflow": _ACTIVE_WORKFLOW, "engines": engines, "system_memory": system_memory, "system_memory_available": system_memory is not None, "system_memory_error": None if system_memory else "Host memory telemetry is unavailable through psutil and platform APIs.", "policy": "Only processes launched by LocalAIStudio are stopped automatically."}
 
 
 def engine_log(engine_id: str, max_lines: int = 120) -> dict[str, Any]:
