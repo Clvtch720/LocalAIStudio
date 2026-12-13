@@ -193,3 +193,13 @@
 .history-toolbar select[aria-label="Filter by folder"]{min-width:130px;max-width:190px}
 .creation-card-info .creation-path{overflow-wrap:anywhere}
 .workflow-profiles{margin-top:22px;background:#191c25;border:1px solid #303544;border-radius:12px;padding:18px}.workflow-profiles h2{font-size:15px;margin:0 0 6px}.workflow-profiles .project-assets-heading p{font-size:11px;color:#9298a8;margin:0;line-height:1.5}.profile-create{display:grid;grid-template-columns:minmax(160px,1fr) minmax(200px,2fr) auto;gap:10px;align-items:end;margin:16px 0}.profile-create label{display:flex;flex-direction:column;gap:6px;color:#cbd0dc;font-size:11px}.profile-create input{width:100%;box-sizing:border-box;background:#10131a;border:1px solid #343949;color:#f0f1f5;border-radius:8px;padding:10px;font:inherit;font-size:12px}.profile-list{display:grid;gap:9px}.profile-card{display:flex;justify-content:space-between;align-items:center;gap:16px;background:#12151d;border:1px solid #303544;border-radius:9px;padding:13px}.profile-card b{font-size:12px}.profile-card p{font-size:10px;color:#9298a8;margin:5px 0;line-height:1.5}.profile-card small{font-size:10px;color:#aaa3df}.profile-prompt{max-width:760px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.profile-actions,.profile-transfer{display:flex;gap:7px;flex-wrap:wrap}.profile-create .generate-btn{white-space:nowrap;height:36px}@media(max-width:800px){.profile-create{grid-template-columns:1fr}.profile-card{align-items:flex-start;flex-direction:column}.profile-actions{width:100%}}
+
+
+/* v0.5.8 model/runtime integration status */
+.generation-engine-card{margin:14px 0 18px;padding:14px 16px;border:1px solid #303747;border-radius:12px;background:linear-gradient(120deg,rgba(111,91,190,.10),rgba(25,28,37,.92));color:#e7e9f0}
+.engine-card-main,.engine-card-meta{display:flex;align-items:center;gap:11px}
+.engine-card-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;background:rgba(137,116,239,.16);color:#b9a9ff}
+.engine-card-main>div:last-child{display:flex;flex-direction:column;gap:4px;min-width:0}
+.engine-card-main b{font-size:12px}.engine-card-main span,.engine-card-meta span,.generation-engine-card p,.engine-advisory{font-size:10px;color:#9298a8;line-height:1.5}
+.engine-card-meta{justify-content:space-between;flex-wrap:wrap;margin:12px 0 5px;padding-top:10px;border-top:1px solid #303747}
+.engine-card-meta b{color:#d9d2ff}.generation-engine-card p{margin:7px 0}.engine-advisory.warning{color:#dfbd82}

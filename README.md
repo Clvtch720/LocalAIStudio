@@ -277,3 +277,15 @@ The library reports the size of generated MP4 files. It does not recursively sca
 - Profiles are global to this local installation, independent of project-specific presets, and stored in `outputs/generation-profiles.json`.
 
 Profile application restores settings and saved asset identifiers only; it does not automatically load project media or change the active project. Resolution and aspect ratio remain saved configuration metadata and are not currently applied by the FramePack inference connector.
+
+
+## v0.5.8 — Model & workflow integration
+
+- Add a runtime status endpoint that distinguishes the active FramePack inference adapter from models downloaded into the local model library.
+- Show the active generation engine, selected library model, and hardware compatibility estimate directly in the Generate workspace.
+- Add a generation preflight endpoint that validates engine/mode compatibility before a job is queued. Hardware telemetry produces advisory warnings only; planning estimates do not block a generation.
+- Store the selected engine identifier in queued job settings and in reusable workflow profile settings.
+- Reject queue submissions that request an engine without an integrated adapter instead of silently routing them to FramePack.
+- Preserve the existing Hugging Face model library and installed-model selection. Selecting a library model is still a library preference only: downloaded weights are not loaded into VRAM or used by the current FramePack connector.
+
+Current inference support remains Image-to-Video through the configured FramePack `/process` service. Text-to-Video, Video-to-Video, and Upscaling still require separate tested inference adapters. Compatibility values are planning estimates, not benchmark results or guaranteed requirements.
