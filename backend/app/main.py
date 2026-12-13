@@ -260,6 +260,10 @@ class ProjectUpdateRequest(BaseModel):
     settings: dict | None = None
     generation_id: str | None = None
 
+class ProjectPresetRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    settings: dict
+
 @app.patch("/api/v1/projects/{project_id}")
 def update_project(project_id: str, request: ProjectUpdateRequest):
     try: items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
@@ -278,6 +282,54 @@ def update_project(project_id: str, request: ProjectUpdateRequest):
     temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
     temp.replace(PROJECTS_FILE)
     return project
+
+@app.get("/api/v1/projects/{project_id}/presets")
+def list_project_presets(project_id: str):
+    project = _find_project(_read_projects(), project_id)
+    presets = project.get("presets", [])
+    return {"items": sorted(presets, key=lambda item: item.get("created_at", ""), reverse=True)}
+
+@app.post("/api/v1/projects/{project_id}/presets")
+def create_project_preset(project_id: str, request: ProjectPresetRequest):
+    items = _read_projects()
+    project = _find_project(items, project_id)
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Preset name is required.")
+    preset = {
+        "id": uuid.uuid4().hex[:12],
+        "name": name,
+        "settings": request.settings,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    project.setdefault("presets", []).insert(0, preset)
+    project["updated_at"] = preset["created_at"]
+    _write_projects(items)
+    return preset
+
+@app.post("/api/v1/projects/{project_id}/presets/{preset_id}/restore")
+def restore_project_preset(project_id: str, preset_id: str):
+    items = _read_projects()
+    project = _find_project(items, project_id)
+    preset = next((item for item in project.get("presets", []) if item.get("id") == preset_id), None)
+    if not preset:
+        raise HTTPException(status_code=404, detail="Preset not found.")
+    project["settings"] = preset.get("settings", {})
+    project["restored_preset_id"] = preset_id
+    project["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_projects(items)
+    return {"settings": project["settings"], "preset": preset}
+
+@app.delete("/api/v1/projects/{project_id}/presets/{preset_id}")
+def delete_project_preset(project_id: str, preset_id: str):
+    items = _read_projects()
+    project = _find_project(items, project_id)
+    before = len(project.get("presets", []))
+    project["presets"] = [item for item in project.get("presets", []) if item.get("id") != preset_id]
+    if len(project["presets"]) == before:
+        raise HTTPException(status_code=404, detail="Preset not found.")
+    _write_projects(items)
+    return {"deleted": True}
 
 @app.get("/api/v1/projects/{project_id}")
 def get_project(project_id: str):

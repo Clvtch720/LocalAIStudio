@@ -56,6 +56,9 @@ function App() {
   const [creations, setCreations] = useState<Creation[]>([]);
   const [projectCreations, setProjectCreations] = useState<Creation[]>([]);
   const [projectAssets, setProjectAssets] = useState<any[]>([]);
+  const [projectPresets, setProjectPresets] = useState<any[]>([]);
+  const [presetName, setPresetName] = useState('');
+  const [presetBusy, setPresetBusy] = useState(false);
   const [assetFolder, setAssetFolder] = useState('General');
   const [assetBusy, setAssetBusy] = useState(false);
   const assetInput = useRef<HTMLInputElement>(null);
@@ -113,9 +116,75 @@ function App() {
       setNotice(`Saved project settings${file ? ', starting image' : ''}${references.length ? ' and reference images' : ''}${generationId ? ', and latest video' : ''} to “${data.name}”.`); await loadProjects();
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not save to project.'); }
   }
+  function currentGenerationSettings() {
+    return { mode, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution, seed, steps, cfg, guidance_scale: guidanceScale, use_teacache: teaCache, mp4_crf: mp4Crf, start_image_asset_id: startImageAssetId, reference_asset_ids: referenceAssetIds };
+  }
+  async function loadProjectPresets(projectId: string) {
+    try { const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${projectId}/presets`); if (r.ok) { const d = await r.json(); setProjectPresets(d.items || []); } }
+    catch { setProjectPresets([]); }
+  }
+  async function saveGenerationPreset() {
+    if (!activeProject) { setNotice('Open a project before saving a preset.'); return; }
+    if (!presetName.trim()) { setNotice('Enter a name for this generation preset.'); return; }
+    setPresetBusy(true);
+    try {
+      const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${activeProject.id}/presets`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name: presetName.trim(), settings: currentGenerationSettings() }) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.detail || 'Could not save preset.');
+      setPresetName(''); await loadProjectPresets(activeProject.id); setNotice(`Preset “${d.name}” saved to ${activeProject.name}.`);
+    } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not save preset.'); }
+    finally { setPresetBusy(false); }
+  }
+  async function restoreGenerationPreset(preset: any) {
+    if (!activeProject) return;
+    if (!window.confirm(`Restore “${preset.name}”? This replaces the current Generate settings.`)) return;
+    try {
+      const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${activeProject.id}/presets/${preset.id}/restore`, { method: 'POST' });
+      const d = await r.json(); if (!r.ok) throw new Error(d.detail || 'Could not restore preset.');
+      const settings = d.settings || {};
+      if (settings.mode && modes.some(m => m.name === settings.mode)) setMode(settings.mode);
+      if (typeof settings.prompt === 'string') setPrompt(settings.prompt);
+      if (typeof settings.negative_prompt === 'string') setNegative(settings.negative_prompt);
+      if (settings.duration_seconds != null) setDuration(String(settings.duration_seconds));
+      if (settings.aspect_ratio) setRatio(settings.aspect_ratio);
+      if (settings.resolution) setResolution(settings.resolution);
+      if (settings.seed != null) setSeed(String(settings.seed));
+      if (settings.steps != null) setSteps(String(settings.steps));
+      if (settings.cfg != null) setCfg(String(settings.cfg));
+      if (settings.guidance_scale != null) setGuidanceScale(String(settings.guidance_scale));
+      if (settings.use_teacache != null) setTeaCache(Boolean(settings.use_teacache));
+      if (settings.mp4_crf != null) setMp4Crf(String(settings.mp4_crf));
+      const assetResponse = await fetch(`http://127.0.0.1:8765/api/v1/projects/${activeProject.id}/assets`);
+      const assetData = assetResponse.ok ? await assetResponse.json() : { items: [] };
+      const assets = assetData.items || [];
+      setProjectAssets(assets.map((asset: any) => ({ ...asset, url: `http://127.0.0.1:8765${asset.url}` })));
+      const startAsset = assets.find((asset: any) => asset.id === settings.start_image_asset_id);
+      if (startAsset) {
+        const response = await fetch(`http://127.0.0.1:8765${startAsset.url}`);
+        if (response.ok) { const blob = await response.blob(); setFile(new File([blob], startAsset.name, { type: startAsset.content_type || blob.type || 'image/png' })); setStartImageAssetId(startAsset.id); }
+        else { setFile(null); setStartImageAssetId(''); }
+      } else { setFile(null); setStartImageAssetId(''); }
+      const restoredFiles: File[] = []; const restoredIds: string[] = [];
+      for (const id of (settings.reference_asset_ids || [])) {
+        const asset = assets.find((item: any) => item.id === id && item.content_type?.startsWith('image/'));
+        if (!asset) continue;
+        try { const response = await fetch(`http://127.0.0.1:8765${asset.url}`); if (response.ok) { const blob = await response.blob(); restoredFiles.push(new File([blob], asset.name, { type: asset.content_type || blob.type })); restoredIds.push(asset.id); } } catch {}
+      }
+      setReferences(restoredFiles); setReferenceAssetIds(restoredIds);
+      setActiveProject({ ...activeProject, settings });
+      setNotice(`Restored preset “${preset.name}”, including its saved source and reference images where available.`);
+      await loadProjects();
+    } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not restore preset.'); }
+  }
+  async function deleteGenerationPreset(preset: any) {
+    if (!activeProject || !window.confirm(`Delete preset “${preset.name}”?`)) return;
+    const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${activeProject.id}/presets/${preset.id}`, { method: 'DELETE' });
+    if (r.ok) { await loadProjectPresets(activeProject.id); setNotice(`Preset “${preset.name}” deleted.`); }
+    else setNotice('Could not delete this preset.');
+  }
+
   async function selectProject(projectId: string) {
     setSelectedProjectId(projectId);
-    if (!projectId) { setActiveProject(null); setProjectCreations([]); setProjectAssets([]); return; }
+    if (!projectId) { setActiveProject(null); setProjectCreations([]); setProjectAssets([]); setProjectPresets([]); return; }
     const fallback = projects.find(item => item.id === projectId) || null;
     setActiveProject(fallback);
     try {
@@ -123,7 +192,7 @@ function App() {
       if (response.ok) {
         const project = await response.json(); setActiveProject(project);
         setProjectCreations((project.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` })));
-        await loadProjectAssets(projectId);
+        await loadProjectAssets(projectId); await loadProjectPresets(projectId);
       }
     } catch { setProjectCreations([]); }
   }
@@ -136,6 +205,7 @@ function App() {
     const assetData = assetsResponse.ok ? await assetsResponse.json() : { items: [] };
     const assets = assetData.items || [];
     setProjectAssets(assets.map((a: any) => ({ ...a, url: `http://127.0.0.1:8765${a.url}` })));
+    await loadProjectPresets(project.id);
     const settings = project.settings || {};
     if (settings.mode && modes.some(m => m.name === settings.mode)) setMode(settings.mode);
     if (typeof settings.prompt === 'string') setPrompt(settings.prompt);
@@ -302,7 +372,7 @@ function App() {
       </div>
     {activePage === 'models' && <ModelManager />}
     {activePage === 'history' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">LIBRARY</span><h1>Generation history</h1><p>Your saved videos and source images.</p></div><button className="subtle-button" onClick={loadCreations}>Refresh</button></div>{creations.length ? <div className="creation-grid">{creations.map(item=><article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Starting image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.file_path}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span><button className="danger-button" onClick={()=>removeCreation(item.id)}>Delete video</button></div></article>)}</div>:<div className="utility-empty">No saved generations yet.</div>}</section>}
-    {activePage === 'projects' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">WORKSPACE</span><h1>Projects</h1><p>Create and organize named project records locally.</p></div></div><div className="project-create"><h2>Create a project</h2><label>Project name<input value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder="e.g. Product launch film"/></label><label>Description <span className="muted-inline">Optional</span><textarea value={projectDescription} onChange={e=>setProjectDescription(e.target.value)} rows={3} placeholder="What are you creating?"/></label><button className="generate-btn" onClick={createProject}>Create project</button>{systemError&&<p className="utility-error">{systemError}</p>}</div><div className="project-list">{projects.length?projects.map(project=><article className="project-card" key={project.id}><button className="project-open" onClick={() => openProject(project)}><div><h3>{project.name}</h3><p>{project.description||'No description'}</p><small>{project.settings ? 'Saved Generate settings · ' : ''}Created {new Date(project.created_at).toLocaleString()}</small></div><span className="project-open-hint">Open project →</span></button><button className="danger-button" onClick={()=>removeProject(project.id)}>Delete</button></article>):<div className="utility-empty">No projects yet.</div>}</div>{activeProject && <div className="project-workspace"><div className="utility-head"><div><span className="eyebrow">OPEN PROJECT</span><h2>{activeProject.name}</h2><p>{activeProject.description || 'Project workspace and saved media.'}</p></div><button className="subtle-button" onClick={() => openProject(activeProject)}>Refresh workspace</button></div><div className="project-workspace-meta"><span>{projectCreations.length} saved generation{projectCreations.length === 1 ? '' : 's'}</span><span>{projectAssets.length} project asset{projectAssets.length === 1 ? '' : 's'}</span><span>{activeProject.settings ? 'Generation settings saved' : 'No saved settings yet'}</span></div><section className="project-assets"><div className="project-assets-heading"><div><h3>Project assets</h3><p>Keep source images, reference videos, and other media organized with this project.</p></div><div className="project-assets-upload"><input aria-label="Asset folder" value={assetFolder} onChange={e=>setAssetFolder(e.target.value)} placeholder="Folder name"/><input ref={assetInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden onChange={e=>uploadProjectAssets(e.target.files)}/><button className="subtle-button" disabled={assetBusy} onClick={()=>assetInput.current?.click()}><Upload size={14}/>{assetBusy?'Uploading…':'Add assets'}</button></div></div>{projectAssets.length ? <div className="project-assets-grid">{projectAssets.map((asset:any)=><article className="project-asset-card" key={asset.id}><div className="project-asset-preview">{asset.content_type?.startsWith('image/')?<img src={asset.url} alt={asset.name}/>:<video src={asset.url} controls/>}</div><div className="project-asset-info"><b title={asset.name}>{asset.name}</b><span>{asset.folder || 'General'} · {(asset.size_bytes/1024/1024).toFixed(1)} MB</span><div className="project-asset-actions"><button onClick={()=>{const name=window.prompt('Rename asset',asset.name);if(name?.trim())void updateProjectAsset(asset,{name:name.trim()});}}>Rename</button><button onClick={()=>{const folder=window.prompt('Move to folder',asset.folder||'General');if(folder!==null)void updateProjectAsset(asset,{folder});}}>Move</button><button className="danger-button" onClick={()=>void deleteProjectAsset(asset)}>Remove</button></div></div></article>)}</div>:<div className="utility-empty">No assets yet. Add source images or reference videos to this project.</div>}</section>{projectCreations.length ? <div className="creation-grid">{projectCreations.map(item => <article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Project source image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.prompt}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span></div></article>)}</div> : <div className="utility-empty">No generated media saved to this project yet. Generate a video, then use Save to Project in the Generate tab.</div>}<button className="generate-btn" onClick={() => { setActivePage('generate'); setNotice(`Continue working on “${activeProject.name}”.`); }}>Continue in Generate</button></div>}</section>}
+    {activePage === 'projects' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">WORKSPACE</span><h1>Projects</h1><p>Create and organize named project records locally.</p></div></div><div className="project-create"><h2>Create a project</h2><label>Project name<input value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder="e.g. Product launch film"/></label><label>Description <span className="muted-inline">Optional</span><textarea value={projectDescription} onChange={e=>setProjectDescription(e.target.value)} rows={3} placeholder="What are you creating?"/></label><button className="generate-btn" onClick={createProject}>Create project</button>{systemError&&<p className="utility-error">{systemError}</p>}</div><div className="project-list">{projects.length?projects.map(project=><article className="project-card" key={project.id}><button className="project-open" onClick={() => openProject(project)}><div><h3>{project.name}</h3><p>{project.description||'No description'}</p><small>{project.settings ? 'Saved Generate settings · ' : ''}Created {new Date(project.created_at).toLocaleString()}</small></div><span className="project-open-hint">Open project →</span></button><button className="danger-button" onClick={()=>removeProject(project.id)}>Delete</button></article>):<div className="utility-empty">No projects yet.</div>}</div>{activeProject && <div className="project-workspace"><div className="utility-head"><div><span className="eyebrow">OPEN PROJECT</span><h2>{activeProject.name}</h2><p>{activeProject.description || 'Project workspace and saved media.'}</p></div><button className="subtle-button" onClick={() => openProject(activeProject)}>Refresh workspace</button></div><div className="project-workspace-meta"><span>{projectCreations.length} saved generation{projectCreations.length === 1 ? '' : 's'}</span><span>{projectAssets.length} project asset{projectAssets.length === 1 ? '' : 's'}</span><span>{activeProject.settings ? 'Generation settings saved' : 'No saved settings yet'}</span></div><section className="project-presets"><div className="project-assets-heading"><div><h3>Generation presets & version history</h3><p>Save named snapshots of prompts and generation settings. Restore any snapshot or remove old ones.</p></div><div className="preset-create"><input aria-label="Preset name" value={presetName} onChange={e=>setPresetName(e.target.value)} placeholder="e.g. Cinematic 16:9 · 25 steps"/><button className="subtle-button" disabled={presetBusy} onClick={()=>void saveGenerationPreset()}><Plus size={14}/>{presetBusy?'Saving…':'Save preset'}</button></div></div>{projectPresets.length ? <div className="preset-list">{projectPresets.map((preset:any)=><article className="preset-card" key={preset.id}><div className="preset-card-info"><b>{preset.name}</b><span>{new Date(preset.created_at).toLocaleString()}</span><small>{preset.settings?.mode || 'Image to Video'} · {preset.settings?.duration_seconds || 5}s · {preset.settings?.aspect_ratio || '16:9'} · {preset.settings?.resolution || '480p'}</small><p>{preset.settings?.prompt || 'No prompt saved'}</p></div><div className="preset-actions"><button className="subtle-button" onClick={()=>void restoreGenerationPreset(preset)}>Restore</button><button className="danger-button" onClick={()=>void deleteGenerationPreset(preset)}>Delete</button></div></article>)}</div> : <div className="utility-empty">No presets yet. Save the current Generate setup to create the first version.</div>}</section><section className="project-assets"><div className="project-assets-heading"><div><h3>Project assets</h3><p>Keep source images, reference videos, and other media organized with this project.</p></div><div className="project-assets-upload"><input aria-label="Asset folder" value={assetFolder} onChange={e=>setAssetFolder(e.target.value)} placeholder="Folder name"/><input ref={assetInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" multiple hidden onChange={e=>uploadProjectAssets(e.target.files)}/><button className="subtle-button" disabled={assetBusy} onClick={()=>assetInput.current?.click()}><Upload size={14}/>{assetBusy?'Uploading…':'Add assets'}</button></div></div>{projectAssets.length ? <div className="project-assets-grid">{projectAssets.map((asset:any)=><article className="project-asset-card" key={asset.id}><div className="project-asset-preview">{asset.content_type?.startsWith('image/')?<img src={asset.url} alt={asset.name}/>:<video src={asset.url} controls/>}</div><div className="project-asset-info"><b title={asset.name}>{asset.name}</b><span>{asset.folder || 'General'} · {(asset.size_bytes/1024/1024).toFixed(1)} MB</span><div className="project-asset-actions"><button onClick={()=>{const name=window.prompt('Rename asset',asset.name);if(name?.trim())void updateProjectAsset(asset,{name:name.trim()});}}>Rename</button><button onClick={()=>{const folder=window.prompt('Move to folder',asset.folder||'General');if(folder!==null)void updateProjectAsset(asset,{folder});}}>Move</button><button className="danger-button" onClick={()=>void deleteProjectAsset(asset)}>Remove</button></div></div></article>)}</div>:<div className="utility-empty">No assets yet. Add source images or reference videos to this project.</div>}</section>{projectCreations.length ? <div className="creation-grid">{projectCreations.map(item => <article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Project source image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.prompt}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span></div></article>)}</div> : <div className="utility-empty">No generated media saved to this project yet. Generate a video, then use Save to Project in the Generate tab.</div>}<button className="generate-btn" onClick={() => { setActivePage('generate'); setNotice(`Continue working on “${activeProject.name}”.`); }}>Continue in Generate</button></div>}</section>}
     {activePage === 'settings' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">SYSTEM</span><h1>Settings & hardware</h1><p>Live NVIDIA telemetry, refreshed every three seconds.</p></div><button className="subtle-button" onClick={loadGpu}>Refresh</button></div><div className="telemetry-grid">{gpuInfo?.available?<><div className="telemetry-card"><span>GPU</span><b>{gpuInfo.name}</b></div><div className="telemetry-card"><span>GPU utilization</span><b>{gpuInfo.gpu_utilization}%</b><div className="telemetry-track"><i style={{width:`${gpuInfo.gpu_utilization}%`}}/></div></div><div className="telemetry-card"><span>VRAM used</span><b>{(gpuInfo.used_vram_mb/1024).toFixed(1)} / {(gpuInfo.total_vram_mb/1024).toFixed(1)} GB</b><div className="telemetry-track"><i style={{width:`${Math.min(100,gpuInfo.used_vram_mb/gpuInfo.total_vram_mb*100)}%`}}/></div></div><div className="telemetry-card"><span>Free VRAM</span><b>{(gpuInfo.free_vram_mb/1024).toFixed(1)} GB</b></div><div className="telemetry-card"><span>Temperature</span><b>{gpuInfo.temperature_c} °C</b></div><div className="telemetry-card"><span>CUDA</span><b>{gpuInfo.cuda_available?`Available · ${gpuInfo.cuda||''}`:'Not detected by backend Python'}</b></div></>:<div className="utility-empty">NVIDIA telemetry unavailable. Check backend and nvidia-smi.</div>}</div><div className="settings-note"><b>Generation support</b><p>Image-to-Video is connected to FramePack. Text-to-Video, Video-to-Video and Upscaling still need compatible model pipelines. Resolution and aspect-ratio controls are not yet wired to FramePack.</p></div></section>}
 
     </main>
