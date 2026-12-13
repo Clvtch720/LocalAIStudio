@@ -37,25 +37,35 @@ def generate_video(
     negative_prompt: str = "",
     seed: int = 31337,
     duration_seconds: float = 5,
-    latent_window_size: float = 9,
-    steps: float = 25,
+    latent_window_size: int = 9,
+    steps: int = 25,
     cfg: float = 1.0,
     gs: float = 10.0,
     rs: float = 0.0,
     gpu_memory_preservation: float = 6,
     use_teacache: bool = True,
-    mp4_crf: float = 16,
+    mp4_crf: int = 16,
 ) -> dict[str, Any]:
     client = Client(FRAMEPACK_URL, verbose=False)
     api = client.view_api(return_format="dict")
     if "/process" not in (api or {}).get("named_endpoints", {}):
         raise RuntimeError("FramePack /process endpoint is unavailable. Check the FramePack API server.")
 
+    # The Gradio schema advertises several numeric controls as floats, but
+    # FramePack uses latent_window_size/steps as integer dimensions/counts.
+    # Passing 9.0 for latent_window_size reaches torch.split() as a float and
+    # crashes inference before an MP4 can be written.
+    seed = int(seed)
+    latent_window_size = int(latent_window_size)
+    steps = int(steps)
+    mp4_crf = int(mp4_crf)
+
     # Argument order follows the live /process schema supplied by the user.
     result = client.predict(
-        handle_file(image_path), prompt, negative_prompt, seed, duration_seconds,
-        latent_window_size, steps, cfg, gs, rs, gpu_memory_preservation,
-        use_teacache, mp4_crf, api_name="/process",
+        handle_file(image_path), prompt, negative_prompt, seed, float(duration_seconds),
+        latent_window_size, steps, float(cfg), float(gs), float(rs),
+        float(gpu_memory_preservation), bool(use_teacache), mp4_crf,
+        api_name="/process",
     )
     video_data = None
     if isinstance(result, (list, tuple)):

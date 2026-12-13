@@ -112,14 +112,14 @@ async def create_generation(
     negative_prompt: str = Form(""),
     seed: int = Form(31337),
     duration_seconds: float = Form(5),
-    latent_window_size: float = Form(9),
-    steps: float = Form(25),
+    latent_window_size: int = Form(9),
+    steps: int = Form(25),
     cfg: float = Form(1.0),
     gs: float = Form(10.0),
     rs: float = Form(0.0),
     gpu_memory_preservation: float = Form(6),
     use_teacache: bool = Form(True),
-    mp4_crf: float = Form(16),
+    mp4_crf: int = Form(16),
 ):
     if not prompt.strip():
         raise HTTPException(status_code=400, detail="A positive prompt is required.")
