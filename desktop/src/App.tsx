@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ModelManager from './components/ModelManager';
 import {
   Aperture, ArrowUp, AudioWaveform, Check, ChevronDown, CircleHelp, Clapperboard,
@@ -21,6 +21,8 @@ function App() {
   const [prompt, setPrompt] = useState('A cinematic shot, gentle camera movement, natural light, realistic details.');
   const [negative, setNegative] = useState('Flicker, heavy blur, warped geometry, unwanted artifacts.');
   const [file, setFile] = useState<File | null>(null);
+  const [references, setReferences] = useState<File[]>([]);
+  const referenceInput = useRef<HTMLInputElement>(null);
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -40,9 +42,21 @@ function App() {
 
   const accepts = mode === 'Video to Video' || mode === 'Upscaling' ? 'video/*' : 'image/*';
   const uploadLabel = useMemo(() => mode === 'Image to Video' ? 'Starting image' : mode === 'Video to Video' ? 'Source video' : mode === 'Upscaling' ? 'Video to enhance' : 'Optional reference image', [mode]);
+  const referencePreviews = useMemo(
+    () => references.map(item => ({ file: item, url: URL.createObjectURL(item) })),
+    [references]
+  );
+  useEffect(() => () => referencePreviews.forEach(item => URL.revokeObjectURL(item.url)), [referencePreviews]);
+
+  function addReferences(list: FileList | null) {
+    if (!list) return;
+    const incoming = Array.from(list).filter(item => item.type.startsWith('image/'));
+    setReferences(current => [...current, ...incoming].slice(0, 8));
+    if (incoming.length) setNotice('Reference images added. The current FramePack /process connector still sends only the starting image; extra references are displayed here but are not yet consumed by this FramePack API.');
+  }
 
   function selectMode(next: Mode) {
-    setMode(next); setFile(null); setNotice('');
+    setMode(next); setFile(null); setReferences([]); setNotice('');
   }
   async function handleGenerate() {
     if (mode !== 'Image to Video') { setNotice('The connected FramePack API currently supports Image to Video only. Select that workflow to generate.'); return; }
@@ -92,7 +106,21 @@ function App() {
           <section className="editor-panel">
             <div className="panel-heading"><div><span className="step">01</span><div><h2>Build your scene</h2><p>{modes.find(m => m.name === mode)?.description}</p></div></div><button className="more-btn"><MoreHorizontal size={19}/></button></div>
             {mode !== 'Text to Video' && <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>{mode === 'Image to Video' ? 'PNG, JPG, WEBP' : 'MP4, MOV, WEBM'}</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => setFile(e.target.files?.[0] || null)}/>{file ? <><div className="file-icon"><Check size={20}/></div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null);}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>{mode === 'Image to Video' ? 'Add the image you want to bring to life.' : 'Choose a local video file to process.'}</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div>}
-            {mode === 'Image to Video' && <div className="reference-row"><div className="field-title"><label>Additional references</label><span>Optional · model dependent</span></div><button className="reference-add" onClick={() => setNotice('Multiple reference support will be enabled by the selected model adapter.')}><ImagePlus size={16}/> Add reference</button></div>}
+            {mode === 'Image to Video' && <div className="reference-block">
+              <div className="reference-row">
+                <div className="field-title"><label>Additional reference images</label><span>Optional · up to 8 images</span></div>
+                <button type="button" className="reference-add" onClick={() => referenceInput.current?.click()}><ImagePlus size={16}/> Add images</button>
+                <input ref={referenceInput} className="reference-input" type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={e => { addReferences(e.target.files); e.currentTarget.value = ''; }}/>
+              </div>
+              {referencePreviews.length > 0 && <div className="reference-thumbnails">
+                {referencePreviews.map((item, index) => <div className="reference-thumb" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
+                  <img src={item.url} alt={`Reference ${index + 1}`} />
+                  <button type="button" aria-label={`Remove ${item.file.name}`} title="Remove image" onClick={() => setReferences(current => current.filter((_, i) => i !== index))}><X size={12}/></button>
+                  <span>{item.file.name}</span>
+                </div>)}
+              </div>}
+              <p className="reference-note">Note: your current FramePack API accepts one starting image. These extra images are previewed here but are not yet passed into generation.</p>
+            </div>}
             <div className="field-block"><div className="field-title"><label>Positive prompt</label><span>Describe what you want</span></div><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={4} placeholder="Describe the scene, subject, motion, camera, and atmosphere…"/><div className="textarea-footer"><span>Be specific about movement and camera direction.</span><button onClick={() => setPrompt('A cinematic shot, gentle camera movement, natural light, realistic details.')}><Sparkles size={13}/> Example</button></div></div>
             <div className="field-block"><div className="field-title"><label>Negative prompt</label><span>What to avoid</span></div><textarea className="negative" value={negative} onChange={e => setNegative(e.target.value)} rows={2} placeholder="Things you don't want in the result…"/></div>
             <button className="advanced-toggle" onClick={() => setAdvanced(!advanced)}><Settings2 size={16}/> Advanced settings <ChevronDown size={15} className={advanced ? 'rotate' : ''}/><span>Optional</span></button>
@@ -107,7 +135,7 @@ function App() {
           </aside>
         </div>
         {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15}/></button></div>}
-        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div>{videoUrl ? <div className="empty-results"><video controls playsInline src={videoUrl} style={{width:'100%',maxWidth:720,borderRadius:12}}/><b>{videoName}</b><a href={videoUrl} download={videoName}>Download MP4</a></div> : <div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div>}</section>
+        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div>{videoUrl ? <div className="creation-grid"><article className="creation-card"><video controls playsInline src={videoUrl}/><div className="creation-card-info"><b title={videoName}>{videoName}</b><a href={videoUrl} download={videoName}><Download size={13}/> Download MP4</a></div></article></div> : <div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div>}</section>
         <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
       </div>
     {activePage === 'models' && <ModelManager />}
