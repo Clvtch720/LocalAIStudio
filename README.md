@@ -494,3 +494,11 @@ Only FramePack and ComfyUI are managed as separate processes. Because Text-to-Vi
 - Process RAM aggregates the tracked launcher and its child processes where psutil can inspect them. Per-process VRAM is matched against NVIDIA compute-process PIDs when nvidia-smi exposes them; otherwise it is shown as unavailable. Externally launched processes are detected but never stopped or logged by LocalAIStudio.
 - Start/Stop operations serialize behind the generation queue lock so an active generation is not terminated mid-run.
 - Only processes launched by LocalAIStudio are stopped automatically. Configure `FRAMEPACK_LAUNCH_COMMAND`, `FRAMEPACK_WORKDIR`, `COMFYUI_LAUNCH_COMMAND`, and `COMFYUI_WORKDIR` for automatic startup.
+
+
+## v0.6.5 Engine telemetry reliability
+
+- Engine Manager system RAM reporting now falls back from `psutil` to the Windows `GlobalMemoryStatusEx` API, then to POSIX `sysconf` where available.
+- RAM telemetry reports its source and includes a diagnostic error when all providers fail.
+- The Engine Manager UI displays the telemetry source and a useful fallback message instead of a generic unavailable label.
+- This change does not alter process ownership or engine shutdown behavior. GPU telemetry continues to use `nvidia-smi`; per-engine VRAM remains best-effort and may be unavailable for external processes or child-process configurations not exposed by NVIDIA telemetry.
