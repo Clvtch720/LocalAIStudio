@@ -243,13 +243,14 @@ def create_project(request: ProjectRequest):
     if not isinstance(items, list): items = []
     name = request.name.strip()
     if not name: raise HTTPException(status_code=400, detail="Project name is required.")
-    item = {"id": uuid.uuid4().hex[:12], "name": name, "description": request.description.strip(), "created_at": datetime.now(timezone.utc).isoformat()}
+    item = {"id": uuid.uuid4().hex[:12], "name": name, "description": request.description.strip(), "created_at": datetime.now(timezone.utc).isoformat(), "generation_ids": []}
     items.insert(0, item)
     temp = PROJECTS_FILE.with_suffix(".json.tmp"); temp.write_text(json.dumps(items, indent=2), encoding="utf-8"); temp.replace(PROJECTS_FILE)
     return item
 
 class ProjectUpdateRequest(BaseModel):
     settings: dict | None = None
+    generation_id: str | None = None
 
 @app.patch("/api/v1/projects/{project_id}")
 def update_project(project_id: str, request: ProjectUpdateRequest):
@@ -258,12 +259,33 @@ def update_project(project_id: str, request: ProjectUpdateRequest):
     project = next((item for item in items if item.get("id") == project_id), None)
     if not project: raise HTTPException(status_code=404, detail="Project not found.")
     if request.settings is not None:
-        # Store only JSON-compatible generation settings; uploaded files remain in the local generation history.
         project["settings"] = request.settings
+    if request.generation_id:
+        ids = project.setdefault("generation_ids", [])
+        if request.generation_id not in ids:
+            ids.insert(0, request.generation_id)
+    if request.settings is not None or request.generation_id:
         project["updated_at"] = datetime.now(timezone.utc).isoformat()
     temp = PROJECTS_FILE.with_suffix(".json.tmp")
     temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
     temp.replace(PROJECTS_FILE)
+    return project
+
+@app.get("/api/v1/projects/{project_id}")
+def get_project(project_id: str):
+    try:
+        items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
+    except (json.JSONDecodeError, OSError):
+        items = []
+    project = next((item for item in items if item.get("id") == project_id), None)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    try:
+        history = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+    except (json.JSONDecodeError, OSError):
+        history = []
+    ids = set(project.get("generation_ids", []))
+    project["generations"] = [item for item in history if item.get("id") in ids and (OUTPUT_DIR / Path(item.get("filename", "")).name).is_file()]
     return project
 
 @app.delete("/api/v1/projects/{project_id}")
