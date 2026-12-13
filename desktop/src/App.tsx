@@ -54,6 +54,7 @@ function App() {
   const [videoName, setVideoName] = useState('');
   const [latestGenerationId, setLatestGenerationId] = useState('');
   const [creations, setCreations] = useState<Creation[]>([]);
+  const [queueJobs, setQueueJobs] = useState<any[]>([]);
   const [projectCreations, setProjectCreations] = useState<Creation[]>([]);
   const [projectAssets, setProjectAssets] = useState<any[]>([]);
   const [projectPresets, setProjectPresets] = useState<any[]>([]);
@@ -81,11 +82,13 @@ function App() {
     fetch('http://127.0.0.1:8765/health').then(r => r.ok ? r.json() : Promise.reject())
       .then(() => setApiStatus('online')).catch(() => setApiStatus('offline'));
     fetch('http://127.0.0.1:8765/api/v1/framepack/status').then(r => r.json()).then(data => setFramepackStatus(data.available ? 'online' : 'offline')).catch(() => setFramepackStatus('offline'));
-    loadCreations(); loadProjects(); loadGpu();
-    const timer = window.setInterval(loadGpu, 3000);
+    loadCreations(); loadProjects(); loadGpu(); loadQueue();
+    const timer = window.setInterval(() => { loadGpu(); loadQueue(); }, 2500);
     return () => window.clearInterval(timer);
   }, []);
 
+  async function loadQueue() { try { const r = await fetch('http://127.0.0.1:8765/api/v1/generations/queue'); if (r.ok) { const d = await r.json(); setQueueJobs(d.items || []); if ((d.items || []).some((j: any) => j.status === 'completed')) void loadCreations(); } } catch {} }
+  async function queueAction(job: any, action: 'cancel' | 'retry') { try { const r = await fetch(`http://127.0.0.1:8765/api/v1/generations/queue/${job.id}/${action}`, { method: 'POST' }); const d = await r.json(); if (!r.ok) throw new Error(d.detail || `Could not ${action} job.`); await loadQueue(); setNotice(action === 'cancel' ? 'Queued generation cancelled.' : 'Failed generation added to the queue again.'); } catch (e) { setNotice(e instanceof Error ? e.message : `Could not ${action} job.`); } }
   async function loadProjects() { try { const r=await fetch('http://127.0.0.1:8765/api/v1/projects'); if(r.ok){const d=await r.json();setProjects(d.items||[]);} } catch {} }
   async function loadGpu() { try { const r=await fetch('http://127.0.0.1:8765/gpu'); if(r.ok)setGpuInfo(await r.json()); } catch { setGpuInfo(null); } }
   async function createProject() { if(!projectName.trim()){setSystemError('Enter a project name.');return;} try { const r=await fetch('http://127.0.0.1:8765/api/v1/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:projectName,description:projectDescription})}); const d=await r.json();if(!r.ok)throw new Error(d.detail||'Could not create project.');setProjectName('');setProjectDescription('');setSystemError('');await loadProjects();}catch(e){setSystemError(e instanceof Error?e.message:'Could not create project.');} }
@@ -290,25 +293,18 @@ function App() {
     if (!file) { setNotice('Add a starting image before continuing.'); return; }
     if (!prompt.trim()) { setNotice('Enter a positive prompt before generating.'); return; }
     const durationSeconds = Number(duration);
-    if (!Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 120) {
-      setNotice('Duration must be a whole number from 1 to 120 seconds.');
-      return;
-    }
-    setBusy(true); setNotice('Sending image and settings to FramePack. Generation may take several minutes…'); setVideoUrl(''); setVideoName('');
+    if (!Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 120) { setNotice('Duration must be a whole number from 1 to 120 seconds.'); return; }
+    setBusy(true); setNotice('Adding generation to the local queue…');
     const body = new FormData();
     body.append('image', file); body.append('prompt', prompt); body.append('negative_prompt', negative);
-    body.append('duration_seconds', String(durationSeconds));
-    body.append('seed', String(Number(seed) || 31337)); body.append('steps', String(Number(steps) || 25));
-    body.append('cfg', String(Number(cfg) || 1)); body.append('gs', String(Number(guidanceScale) || 10));
-    body.append('use_teacache', String(teaCache)); body.append('mp4_crf', String(Number(mp4Crf) || 16));
+    body.append('duration_seconds', String(durationSeconds)); body.append('seed', String(Number(seed) || 31337));
+    body.append('steps', String(Number(steps) || 25)); body.append('cfg', String(Number(cfg) || 1));
+    body.append('gs', String(Number(guidanceScale) || 10)); body.append('use_teacache', String(teaCache)); body.append('mp4_crf', String(Number(mp4Crf) || 16));
     try {
-      const response = await fetch('http://127.0.0.1:8765/api/v1/generations', { method: 'POST', body });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'FramePack generation failed.');
-      setVideoUrl(`http://127.0.0.1:8765${data.video}`); setVideoName(data.filename || 'Generated video'); setLatestGenerationId(data.id || '');
-      await loadCreations();
-      setNotice(`Generation completed. Saved to ${data.file_path || data.output_dir}`);
-    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not connect to FramePack.'); }
+      const response = await fetch('http://127.0.0.1:8765/api/v1/generations/queue', { method: 'POST', body });
+      const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Could not queue generation.');
+      await loadQueue(); setNotice(`Generation queued (${data.job?.id || 'job'}). You can continue editing while it runs.`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not connect to LocalAIStudio.'); }
     finally { setBusy(false); }
   }
 
@@ -367,6 +363,7 @@ function App() {
           </aside>
         </div>
         {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15}/></button></div>}
+        <section className="queue-section"><div className="results-heading"><div><span className="step">02</span><div><h2>Generation queue</h2><p>Jobs run one at a time on your local FramePack service.</p></div></div><button className="subtle-button" onClick={loadQueue}>Refresh queue</button></div>{queueJobs.length ? <div className="queue-list">{queueJobs.slice(0, 12).map((job:any) => <article className="queue-item" key={job.id}><div className="queue-job-main"><b>{job.settings?.prompt || 'Untitled generation'}</b><span>{job.image_name || 'Starting image'} · {new Date(job.created_at).toLocaleString()}</span>{job.error && <small className="queue-error">{job.error}</small>}{job.result?.filename && <small>Output: {job.result.filename}</small>}</div><span className={`queue-status ${job.status}`}>{job.status}</span><div className="queue-actions">{job.status === 'queued' && <button className="danger-button" onClick={()=>void queueAction(job,'cancel')}>Cancel</button>}{job.status === 'failed' && <button className="subtle-button" onClick={()=>void queueAction(job,'retry')}>Retry</button>}</div></article>)}</div> : <div className="utility-empty">No generation jobs yet. Submit a video above to add the first job.</div>}</section>
         <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>{creations.length ? `${creations.length} saved video${creations.length === 1 ? '' : 's'} · history is stored locally` : 'Generated videos will appear here.'}</p></div></div><button className="subtle-button" onClick={loadCreations}>Refresh history <ArrowUp size={14}/></button></div>{creations.length ? <div className="creation-grid">{creations.map(item => <article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Starting image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b title={item.filename}>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path" title={item.file_path}>Saved: {item.file_path}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span></div></article>)}</div> : <div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with its starting image, saved path, preview, and download.</span></div>}</section>
         <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
       </div>

@@ -212,7 +212,7 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Important connector limitation: the current FramePack `/process` contract accepts one starting image. Additional reference images are persisted and restored in the UI, but are not yet consumed by the current FramePack connector. Aspect ratio and resolution remain saved project preferences; the current FramePack connector does not apply them to inference.
 
 
-## v0.5.2 — Generation presets and project version history
+## v0.5.3 — Generation presets and project version history
 
 - Save multiple named snapshots of a project's current generation configuration.
 - Each preset stores prompts, mode, duration, aspect ratio, resolution, advanced FramePack controls, and linked source/reference asset IDs.
@@ -221,3 +221,14 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Presets are stored in the existing local `projects.json` project data, so no additional database or service is required.
 
 Restoring a preset restores the generation settings. The saved asset IDs remain part of the preset; if you need the source/reference files loaded into the Generate upload controls, reopen the project after restoring. This version still does not add multi-reference conditioning to FramePack inference.
+
+
+## v0.5.3 — Generation Queue & Job Management
+
+- Submit image-to-video generations to a persistent local queue and continue working while inference runs.
+- Queue jobs are processed one at a time to avoid concurrent FramePack inference competing for GPU memory.
+- Track queued, running, completed, failed, and cancelled jobs with timestamps and error messages.
+- Cancel jobs that have not started, and retry failed jobs when their original source image is still available.
+- Queue records and their source images are stored under the configured local output directory.
+
+Limitations: cancellation is available only before a job starts; an active FramePack inference cannot be interrupted safely by this queue adapter. Queue processing is local to the running backend process; after an unexpected backend shutdown, jobs left in `running` state are not automatically resumed.
