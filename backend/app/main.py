@@ -1,12 +1,21 @@
 from datetime import datetime, timezone
 from typing import Literal
-from fastapi import FastAPI
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse
+from pathlib import Path
+import shutil
+import tempfile
+from starlette.concurrency import run_in_threadpool
+from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
 from app.api.models import router as models_router
 
 app = FastAPI(title="Local AI Studio API", version="0.1.0")
 app.include_router(models_router)
+
+UPLOAD_DIR = Path(tempfile.gettempdir()) / "localai-studio-uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app.add_middleware(
     CORSMiddleware,
@@ -81,23 +90,78 @@ def gpu_test():
 def health():
     return {"status": "ok", "app": "Local AI Studio", "timestamp": datetime.now(timezone.utc).isoformat()}
 
+@app.get("/api/v1/framepack/status")
+def framepack_connection_status():
+    return framepack_status()
+
 @app.get("/api/v1/capabilities")
 def capabilities():
+    status = framepack_status()
     return [
-        Capability(mode="image_to_video", note="Inference adapter not installed yet."),
-        Capability(mode="text_to_video", note="Inference adapter not installed yet."),
-        Capability(mode="video_to_video", note="Inference adapter not installed yet."),
+        Capability(mode="image_to_video", available=status["available"], note=status["message"]),
+        Capability(mode="text_to_video", note="FramePack connector currently supports image-to-video only."),
+        Capability(mode="video_to_video", note="Not supported by the supplied FramePack /process API."),
         Capability(mode="upscaling", note="FFmpeg/upscaling pipeline not connected yet."),
     ]
 
+@app.post("/api/v1/generations")
+async def create_generation(
+    image: UploadFile = File(...),
+    prompt: str = Form(...),
+    negative_prompt: str = Form(""),
+    seed: int = Form(31337),
+    duration_seconds: float = Form(5),
+    latent_window_size: float = Form(9),
+    steps: float = Form(25),
+    cfg: float = Form(1.0),
+    gs: float = Form(10.0),
+    rs: float = Form(0.0),
+    gpu_memory_preservation: float = Form(6),
+    use_teacache: bool = Form(True),
+    mp4_crf: float = Form(16),
+):
+    if not prompt.strip():
+        raise HTTPException(status_code=400, detail="A positive prompt is required.")
+    if not image.content_type or not image.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Please upload a valid image file.")
+    if not 1 <= duration_seconds <= 120 or not 1 <= latent_window_size <= 33 or not 1 <= steps <= 100:
+        raise HTTPException(status_code=400, detail="One or more FramePack settings are outside the supported range.")
+    suffix = Path(image.filename or "input.png").suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(status_code=400, detail="Supported image formats: PNG, JPG, JPEG, WEBP.")
+    temp_path = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
+    try:
+        with temp_path.open("wb") as output:
+            shutil.copyfileobj(image.file, output)
+        result = await run_in_threadpool(
+            generate_video, str(temp_path), prompt, negative_prompt, seed,
+            duration_seconds, latent_window_size, steps, cfg, gs, rs,
+            gpu_memory_preservation, use_teacache, mp4_crf,
+        )
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"FramePack generation failed: {exc}") from exc
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+@app.get("/api/v1/outputs/{filename}")
+def get_output(filename: str):
+    # Restrict serving to generated MP4s inside the configured output directory.
+    if Path(filename).name != filename or not filename.endswith(".mp4"):
+        raise HTTPException(status_code=404, detail="Output not found.")
+    target = OUTPUT_DIR / filename
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Output not found.")
+    return FileResponse(target, media_type="video/mp4", filename=filename)
+
 @app.post("/api/v1/generations/validate")
 def validate_generation(request: GenerateRequest):
-    """Validate settings only. This endpoint does not run or queue AI inference."""
+    """Validate workflow settings without running inference."""
     if not request.prompt.strip() and request.mode != "upscaling":
         return {"valid": False, "message": "A prompt is required for this workflow."}
     return {
         "valid": True,
         "queued": False,
-        "message": "Settings validated. No generation adapter is connected yet.",
+        "message": "Settings validated. Use POST /api/v1/generations to run FramePack image-to-video.",
         "settings": request.model_dump(),
     }

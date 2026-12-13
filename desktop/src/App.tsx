@@ -28,10 +28,14 @@ function App() {
   const [ratio, setRatio] = useState('16:9');
   const [resolution, setResolution] = useState('480p');
   const [advanced, setAdvanced] = useState(false);
+  const [framepackStatus, setFramepackStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [videoName, setVideoName] = useState('');
 
   useEffect(() => {
     fetch('http://127.0.0.1:8765/health').then(r => r.ok ? r.json() : Promise.reject())
       .then(() => setApiStatus('online')).catch(() => setApiStatus('offline'));
+    fetch('http://127.0.0.1:8765/api/v1/framepack/status').then(r => r.json()).then(data => setFramepackStatus(data.available ? 'online' : 'offline')).catch(() => setFramepackStatus('offline'));
   }, []);
 
   const accepts = mode === 'Video to Video' || mode === 'Upscaling' ? 'video/*' : 'image/*';
@@ -40,9 +44,22 @@ function App() {
   function selectMode(next: Mode) {
     setMode(next); setFile(null); setNotice('');
   }
-  function handleGenerate() {
-    if (mode !== 'Text to Video' && !file) { setNotice('Add a reference file before continuing.'); return; }
-    setNotice('Generation is not connected yet. The interface and local API scaffold are ready; the first model adapter is the next milestone.');
+  async function handleGenerate() {
+    if (mode !== 'Image to Video') { setNotice('The connected FramePack API currently supports Image to Video only. Select that workflow to generate.'); return; }
+    if (!file) { setNotice('Add a starting image before continuing.'); return; }
+    if (!prompt.trim()) { setNotice('Enter a positive prompt before generating.'); return; }
+    setBusy(true); setNotice('Sending image and settings to FramePack. Generation may take several minutes…'); setVideoUrl(''); setVideoName('');
+    const body = new FormData();
+    body.append('image', file); body.append('prompt', prompt); body.append('negative_prompt', negative);
+    body.append('duration_seconds', String(Number.parseInt(duration, 10) || 5));
+    try {
+      const response = await fetch('http://127.0.0.1:8765/api/v1/generations', { method: 'POST', body });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'FramePack generation failed.');
+      setVideoUrl(`http://127.0.0.1:8765${data.video}`); setVideoName(data.filename || 'Generated video');
+      setNotice(`Generation completed. Saved to ${data.output_dir}`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not connect to FramePack.'); }
+    finally { setBusy(false); }
   }
 
   return <div className="app-shell">
@@ -57,7 +74,7 @@ function App() {
       <button className="nav-item" onClick={() => setNotice('Settings will include GPU and memory diagnostics.')}><Settings2 size={17}/> Settings</button>
       <div className="sidebar-bottom">
         <div className="gpu-card"><div className="gpu-title"><Cpu size={15}/> LOCAL HARDWARE <span className="live-dot"/></div><b>RTX 5060 · 8 GB</b><span>System memory · 32 GB</span><div className="gpu-meter"><i/></div><small>GPU telemetry integration pending</small></div>
-        <div className="api-state"><span className={`status-dot ${apiStatus}`}/><span>Local engine {apiStatus === 'online' ? 'connected' : apiStatus === 'checking' ? 'checking…' : 'not connected'}</span></div>
+        <div className="api-state"><span className={`status-dot ${apiStatus}`}/><span>LocalAIStudio {apiStatus === 'online' ? 'connected' : apiStatus === 'checking' ? 'checking…' : 'not connected'}</span></div><div className="api-state"><span className={`status-dot ${framepackStatus}`}/><span>FramePack {framepackStatus === 'online' ? 'connected' : framepackStatus === 'checking' ? 'checking…' : 'not detected'}</span></div>
       </div>
     </aside>
 
@@ -74,7 +91,7 @@ function App() {
             <div className="field-block"><div className="field-title"><label>Positive prompt</label><span>Describe what you want</span></div><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={4} placeholder="Describe the scene, subject, motion, camera, and atmosphere…"/><div className="textarea-footer"><span>Be specific about movement and camera direction.</span><button onClick={() => setPrompt('A cinematic shot, gentle camera movement, natural light, realistic details.')}><Sparkles size={13}/> Example</button></div></div>
             <div className="field-block"><div className="field-title"><label>Negative prompt</label><span>What to avoid</span></div><textarea className="negative" value={negative} onChange={e => setNegative(e.target.value)} rows={2} placeholder="Things you don't want in the result…"/></div>
             <button className="advanced-toggle" onClick={() => setAdvanced(!advanced)}><Settings2 size={16}/> Advanced settings <ChevronDown size={15} className={advanced ? 'rotate' : ''}/><span>Optional</span></button>
-            {advanced && <div className="advanced-box"><div className="field-block"><label>Model</label><select defaultValue="auto"><option value="auto">Auto select (coming soon)</option></select></div><div className="advanced-note">Model-specific controls such as seed, steps, guidance, and motion strength will appear when a compatible model is installed.</div></div>}
+            {advanced && <div className="advanced-box"><div className="field-block"><label>Model</label><select value="framepack" disabled><option value="framepack">FramePack · connected API</option></select></div><div className="advanced-note">FramePack defaults: seed 31337, latent window 9, 25 steps, CFG 1.0, distilled CFG 10, TeaCache enabled, MP4 CRF 16. Advanced per-parameter controls can be added in the next UI pass.</div></div>}
           </section>
           <aside className="settings-panel"><div className="panel-heading compact"><div><span className="step">02</span><div><h2>Output settings</h2><p>Choose your video format</p></div></div></div>
             <div className="setting-field"><label>Duration</label><select value={duration} onChange={e => setDuration(e.target.value)}><option>5 seconds</option><option>3 seconds</option><option>8 seconds</option><option>10 seconds</option></select></div>
@@ -85,7 +102,7 @@ function App() {
           </aside>
         </div>
         {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15}/></button></div>}
-        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div><div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div></section>
+        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div>{videoUrl ? <div className="empty-results"><video controls playsInline src={videoUrl} style={{width:'100%',maxWidth:720,borderRadius:12}}/><b>{videoName}</b><a href={videoUrl} download={videoName}>Download MP4</a></div> : <div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div>}</section>
         <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
       </div>
     {activePage === 'models' && <ModelManager />}

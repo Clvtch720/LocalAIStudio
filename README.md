@@ -110,3 +110,28 @@ python -m pip install -r requirements.txt
 ```
 
 Restart the backend after updating. Check `GET /api/v1/models/compatibility` and look for `system_ram_gb` and `system_memory.total_ram_gb`.
+
+
+## FramePack connector (v0.4 integration)
+
+The backend now includes a Gradio client adapter for the FramePack API contract exposed by your running FramePack instance. It targets `http://127.0.0.1:7860` by default and calls the named `/process` endpoint using the parameter order from `/gradio_api/info`. The connector currently implements **image-to-video only**. Text-to-video, video-to-video, and upscaling remain unavailable because they are not exposed by the supplied API schema.
+
+### Start FramePack and LocalAIStudio
+
+1. Start your existing FramePack installation and leave its Gradio server running on port 7860.
+2. In PowerShell, optionally set the endpoint if your FramePack port differs: `$env:FRAMEPACK_URL = "http://127.0.0.1:7860"`.
+3. Install the updated backend dependencies: `python -m pip install -r requirements.txt`. This adds `gradio_client` and `python-multipart`; it does not download model weights.
+4. Start LocalAIStudio's backend and desktop frontend using the commands above.
+5. Check `http://127.0.0.1:8765/api/v1/framepack/status`. The `available` field should be `true` when FramePack is running and `/process` is advertised.
+
+### Generation and output
+
+- Choose **Image to Video**, upload a PNG/JPG/WEBP image, enter prompts, choose a duration, and press Generate.
+- The backend uploads the image through the Gradio client and maps the prompt, negative prompt, seed, duration, latent window, steps, CFG, distilled CFG, CFG rescale, GPU memory preservation, TeaCache, and MP4 CRF parameters to `/process`. Defaults match the API schema you supplied.
+- Completed MP4s are copied into `LocalAIStudio/outputs` by default and served through the LocalAIStudio API. Override the destination with `LOCALAI_OUTPUT_DIR`.
+- The current request remains active until FramePack finishes. The UI shows a busy state, but this first connector pass does not yet expose frame-level progress or a cancel button. `/end_process` is known from the API schema but is not yet wired to the UI.
+- FramePack must be reachable from the same Windows machine. The FramePack process and its existing model directory are not modified by this connector.
+
+### Important
+
+The API schema confirms the endpoint and parameter contract, but an actual generation still needs to be tested against your installed FramePack build and its local model/runtime setup. No model weights are included in this ZIP.
