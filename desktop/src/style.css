@@ -187,3 +187,8 @@
 
 /* v0.5.5 generation history management */
 .history-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin:16px 0 12px}.history-toolbar input{flex:1 1 260px;min-width:180px;border:1px solid var(--line,#303544);background:#11141b;color:#e5e7eb;border-radius:8px;padding:10px 12px;font:inherit;font-size:11px}.history-toolbar select{border:1px solid var(--line,#303544);background:#11141b;color:#e5e7eb;border-radius:8px;padding:10px;font:inherit;font-size:11px}.history-toolbar button:disabled{opacity:.4;cursor:not-allowed}.history-select{display:flex;align-items:center;gap:6px;padding:8px 10px;color:#aeb4c3;font-size:10px;border-bottom:1px solid #303544}.history-select input{accent-color:#8b72d9}.creation-card.selected{border-color:#8b72d9;box-shadow:0 0 0 1px #8b72d9}.history-prompt{color:#aeb4c3;font-size:9px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-height:38px}.history-toolbar .danger-button{white-space:nowrap}@media(max-width:650px){.history-toolbar{align-items:stretch}.history-toolbar input{flex-basis:100%}.history-toolbar select{flex:1}}
+
+/* v0.5.6 media library metadata and folder controls */
+.history-toolbar input[aria-label="Destination folder"]{flex:0 1 170px;min-width:130px}
+.history-toolbar select[aria-label="Filter by folder"]{min-width:130px;max-width:190px}
+.creation-card-info .creation-path{overflow-wrap:anywhere}

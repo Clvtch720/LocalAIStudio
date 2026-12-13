@@ -148,7 +148,7 @@ async def _run_queued_job(job_id: str):
             shutil.copy2(image_path, saved_image)
             result["start_image"] = f"/api/v1/outputs/images/{saved_image.name}"
             result["file_path"] = str((OUTPUT_DIR / result["filename"]).resolve())
-            entry = {"id": generation_id, "created_at": datetime.now(timezone.utc).isoformat(), "filename": result["filename"], "video": result["video"], "file_path": result["file_path"], "start_image": result["start_image"], "start_image_path": str(saved_image.resolve()), "prompt": args.get("prompt", ""), "duration_seconds": args.get("duration_seconds", 5)}
+            entry = {"id": generation_id, "created_at": datetime.now(timezone.utc).isoformat(), "filename": result["filename"], "video": result["video"], "file_path": result["file_path"], "start_image": result["start_image"], "start_image_path": str(saved_image.resolve()), "prompt": args.get("prompt", ""), "duration_seconds": args.get("duration_seconds", 5), "folder": "General"}
             history = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
             if not isinstance(history, list): history = []
             history.insert(0, entry)
@@ -277,6 +277,7 @@ async def create_generation(
             "start_image_path": str(saved_image.resolve()),
             "prompt": prompt,
             "duration_seconds": duration_seconds,
+            "folder": "General",
         }
         try:
             history = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
@@ -373,9 +374,44 @@ def generation_history():
     valid = []
     for record in records if isinstance(records, list) else []:
         filename = record.get("filename", "")
-        if Path(filename).name == filename and filename.endswith(".mp4") and (OUTPUT_DIR / filename).is_file():
-            valid.append(record)
-    return {"items": valid}
+        video_path = OUTPUT_DIR / filename if Path(filename).name == filename and filename.endswith(".mp4") else None
+        if video_path and video_path.is_file():
+            enriched = dict(record)
+            enriched.setdefault("folder", "General")
+            enriched["file_size_bytes"] = video_path.stat().st_size
+            enriched["extension"] = video_path.suffix.lower()
+            image_name = Path(enriched.get("start_image_path", "")).name
+            image_path = OUTPUT_DIR / image_name if image_name.startswith("start-") else None
+            enriched["start_image_size_bytes"] = image_path.stat().st_size if image_path and image_path.is_file() else None
+            valid.append(enriched)
+    folders = sorted({str(item.get("folder") or "General") for item in valid}, key=str.casefold)
+    return {"items": valid, "folders": folders, "total_size_bytes": sum(item.get("file_size_bytes", 0) for item in valid)}
+
+
+@app.post("/api/v1/generations/history/bulk-folder")
+def bulk_folder_generations(payload: dict):
+    ids = payload.get("ids", []) if isinstance(payload, dict) else []
+    folder = payload.get("folder", "") if isinstance(payload, dict) else ""
+    if not isinstance(ids, list) or not ids or len(ids) > 100 or not all(isinstance(value, str) and value for value in ids):
+        raise HTTPException(status_code=422, detail="Provide between 1 and 100 generation IDs.")
+    if not isinstance(folder, str) or not folder.strip() or len(folder.strip()) > 60 or any(ord(ch) < 32 for ch in folder):
+        raise HTTPException(status_code=422, detail="Folder name must contain 1–60 printable characters.")
+    try:
+        records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+    except (json.JSONDecodeError, OSError):
+        records = []
+    requested = set(ids)
+    changed = 0
+    for record in records:
+        if record.get("id") in requested:
+            record["folder"] = folder.strip()
+            changed += 1
+    if not changed:
+        raise HTTPException(status_code=404, detail="No matching generations were found.")
+    temp = HISTORY_FILE.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(records, indent=2), encoding="utf-8")
+    temp.replace(HISTORY_FILE)
+    return {"updated": changed, "folder": folder.strip()}
 
 
 @app.get("/api/v1/outputs/images/{filename}")

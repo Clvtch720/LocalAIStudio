@@ -255,3 +255,14 @@ Queue controls are available at `POST /api/v1/generations/queue/pause` and `POST
 - Add `POST /api/v1/generations/history/bulk-delete` with validation for up to 100 generation IDs per request.
 
 All history and output management remains local to the configured LocalAIStudio output directory. Bulk deletion is permanent; it does not delete project records, and stale project links continue to be ignored by the existing project history resolver.
+
+
+## v0.5.6 — Media library enhancements
+
+- Add logical output folders to generated videos. New generations start in `General`; selected history items can be assigned to a named folder without moving or renaming their underlying media files.
+- Filter generation history by folder while retaining search and sort controls.
+- Show generated MP4 file size and extension, plus aggregate storage used by visible library records.
+- Keep the original starting-image thumbnail and native video preview on each history card.
+- Add `POST /api/v1/generations/history/bulk-folder` to assign a folder label to up to 100 generation records. Folder labels are metadata only; the physical output directory remains unchanged.
+
+The library reports the size of generated MP4 files. It does not recursively scan arbitrary files in the output directory, and this release does not create physical subdirectories or generate separate poster images.
