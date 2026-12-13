@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from pathlib import Path
 import shutil
 import tempfile
+import uuid
 from starlette.concurrency import run_in_threadpool
 from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
 from app.api.models import router as models_router
