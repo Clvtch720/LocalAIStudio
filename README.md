@@ -181,3 +181,12 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Selecting **Open project** on a project card returns to Generate and restores the saved settings.
 - Source image files are not embedded in project settings; select the source image again when resuming unless it is already available in the current session.
 - Existing project records remain compatible; projects without saved settings continue to open with the current Generate defaults.
+
+
+## v0.4.9 — Complete project workspaces
+- Projects now keep a list of linked generation IDs, while generated MP4s and their original starting images remain in the local outputs library. This avoids duplicating large media files and keeps existing generation history intact.
+- Saving to a project stores the current Generate settings and links the latest generated video/source-image pair when one is available.
+- Opening a project loads its saved settings and displays its linked generations in the Generate workspace, including source-image thumbnails, video playback, prompt, timestamp, and MP4 download.
+- Added a project-detail API that resolves the project's linked generation records from local history. Existing v0.4.7/v0.4.8 projects remain compatible; projects without linked media simply show an empty workspace.
+- Deleting a project does not delete its videos or source images. Deleting a generation from History removes the underlying media; stale project links are ignored when the project is opened.
+- Current FramePack pipeline persists the single starting image and generated MP4. Additional reference images remain preview-only and are not yet passed to FramePack or stored as project assets.

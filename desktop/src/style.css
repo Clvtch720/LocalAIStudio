@@ -67,7 +67,7 @@
 @media (max-width:650px) { .model-page-heading { align-items:flex-start; flex-direction:column; } .model-storage-card { align-items:flex-start; flex-wrap:wrap; } .storage-right { margin-left:58px; text-align:left; } .model-list-row { flex-wrap:wrap; } }
 
 
-/* Custom 1–120 second duration control */
+/* Custom 1â€“120 second duration control */
 .setting-field .duration-input{width:100%;background:#0e1118;border:1px solid #303544;color:#dfe1e9;border-radius:7px;padding:9px;font-size:10px;margin:0;outline:none}
 .setting-field .duration-input:focus{border-color:#8068cb}
 .setting-field .duration-help{display:block;color:#737a8a;font-size:9px;line-height:1.4;margin-top:6px}
@@ -111,3 +111,16 @@
 .project-open-hint { white-space:nowrap; color:var(--accent, #9a8cff); font-size:13px; }
 .project-card { cursor:default; }
 @media (max-width:700px) { .generate-project-actions { width:100%; } .generate-project-actions select { flex:1; min-width:150px; } .project-open { align-items:flex-start; flex-direction:column; gap:6px; } }
+
+/* v0.4.9 project workspace */
+.project-workspace{margin-top:30px;padding:24px;border:1px solid var(--border,rgba(148,163,184,.18));border-radius:18px;background:var(--panel,rgba(15,23,42,.28))}
+.project-workspace .utility-head{margin-bottom:14px}
+.project-workspace .utility-head h2{margin:5px 0;font-size:22px}
+.project-workspace-meta{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 18px}
+.project-workspace-meta span{font-size:12px;padding:7px 10px;border-radius:999px;background:rgba(148,163,184,.10);color:var(--muted,#94a3b8)}
+.project-workspace>.generate-btn{margin-top:18px}
+.active-project-panel{margin:0 0 22px;padding:20px;border:1px solid rgba(99,102,241,.28);border-radius:16px;background:rgba(99,102,241,.045)}
+.active-project-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.active-project-heading h2{margin:5px 0;font-size:20px}
+.active-project-heading p{margin:0;color:var(--muted,#94a3b8);font-size:13px}
+.active-project-panel .creation-grid{margin-top:12px}

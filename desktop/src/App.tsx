@@ -44,7 +44,9 @@ function App() {
   const [framepackStatus, setFramepackStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [videoUrl, setVideoUrl] = useState('');
   const [videoName, setVideoName] = useState('');
+  const [latestGenerationId, setLatestGenerationId] = useState('');
   const [creations, setCreations] = useState<Creation[]>([]);
+  const [projectCreations, setProjectCreations] = useState<Creation[]>([]);
   const startImagePreview = useMemo(() => file && file.type.startsWith('image/') ? URL.createObjectURL(file) : '', [file]);
   useEffect(() => () => { if (startImagePreview) URL.revokeObjectURL(startImagePreview); }, [startImagePreview]);
 
@@ -53,12 +55,11 @@ function App() {
       const response = await fetch('http://127.0.0.1:8765/api/v1/generations/history');
       if (!response.ok) return;
       const data = await response.json();
-      setCreations((data.items || []).map((item: Creation) => ({
-        ...item,
-        video: `http://127.0.0.1:8765${item.video}`,
-        start_image: `http://127.0.0.1:8765${item.start_image}`,
-      })));
+      const items = (data.items || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` }));
+      setCreations(items);
+      return items;
     } catch { /* History will load when the backend is available. */ }
+    return [];
   }
 
   useEffect(() => {
@@ -75,16 +76,34 @@ function App() {
   async function createProject() { if(!projectName.trim()){setSystemError('Enter a project name.');return;} try { const r=await fetch('http://127.0.0.1:8765/api/v1/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:projectName,description:projectDescription})}); const d=await r.json();if(!r.ok)throw new Error(d.detail||'Could not create project.');setProjectName('');setProjectDescription('');setSystemError('');await loadProjects();}catch(e){setSystemError(e instanceof Error?e.message:'Could not create project.');} }
   async function saveToProject() {
     if (!selectedProjectId) { setNotice('Choose a project before saving.'); return; }
-    const payload = { settings: { mode, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution } };
+    const latestCreation = creations.find(item => item.id === latestGenerationId) || creations.find(item => item.filename === videoName);
+    const generationId = latestGenerationId || latestCreation?.id;
+    const payload = { settings: { mode, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution }, ...(generationId ? { generation_id: generationId } : {}) };
     try {
       const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const data = await r.json();
       if (!r.ok) throw new Error(data.detail || 'Could not save to project.');
-      setActiveProject(data); setNotice(`Saved current Generate settings to “${data.name}”.`); await loadProjects();
+      setActiveProject(data); if (generationId) { try { const detail = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`); if (detail.ok) { const p = await detail.json(); setProjectCreations((p.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` }))); } } catch {} } setNotice(generationId ? `Saved settings and latest creation to “${data.name}”.` : `Saved settings to “${data.name}”. Generate a video to add media to this project.`); await loadProjects();
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not save to project.'); }
   }
-  function openProject(project:any) {
+  async function selectProject(projectId: string) {
+    setSelectedProjectId(projectId);
+    if (!projectId) { setActiveProject(null); setProjectCreations([]); return; }
+    const fallback = projects.find(item => item.id === projectId) || null;
+    setActiveProject(fallback);
+    try {
+      const response = await fetch(`http://127.0.0.1:8765/api/v1/projects/${projectId}`);
+      if (response.ok) {
+        const project = await response.json(); setActiveProject(project);
+        setProjectCreations((project.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` })));
+      }
+    } catch { setProjectCreations([]); }
+  }
+
+  async function openProject(project:any) {
+    try { const response = await fetch(`http://127.0.0.1:8765/api/v1/projects/${project.id}`); if (response.ok) project = await response.json(); } catch {}
     setActiveProject(project); setSelectedProjectId(project.id);
+    setProjectCreations((project.generations || []).map((item: Creation) => ({ ...item, video: `http://127.0.0.1:8765${item.video}`, start_image: `http://127.0.0.1:8765${item.start_image}` }))); 
     const settings = project.settings || {};
     if (settings.mode && modes.some(m => m.name === settings.mode)) setMode(settings.mode);
     if (typeof settings.prompt === 'string') setPrompt(settings.prompt);
@@ -133,7 +152,7 @@ function App() {
       const response = await fetch('http://127.0.0.1:8765/api/v1/generations', { method: 'POST', body });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'FramePack generation failed.');
-      setVideoUrl(`http://127.0.0.1:8765${data.video}`); setVideoName(data.filename || 'Generated video');
+      setVideoUrl(`http://127.0.0.1:8765${data.video}`); setVideoName(data.filename || 'Generated video'); setLatestGenerationId(data.id || '');
       await loadCreations();
       setNotice(`Generation completed. Saved to ${data.file_path || data.output_dir}`);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not connect to FramePack.'); }
@@ -159,7 +178,8 @@ function App() {
     <main className="main-area">
       <header className={`topbar ${activePage !== 'generate' ? 'page-hidden' : ''}`}><div className="breadcrumb">Workspace <span>/</span> <b>Generate</b></div><div className="top-actions"><div className="local-pill"><span className="status-dot online"/> Runs locally</div><button className="icon-btn" title="Help"><CircleHelp size={18}/></button><div className="avatar">L</div></div></header>
       <div className={`content ${activePage !== 'generate' ? 'page-hidden' : ''}`}>
-        <div className="page-heading"><div><div className="eyebrow">YOUR CREATIVE ENGINE</div><h1>What are we creating today?</h1><p>Choose a workflow, add your references, and shape the result.</p></div><div className="generate-project-actions"><select aria-label="Choose project" value={selectedProjectId} onChange={e => { setSelectedProjectId(e.target.value); setActiveProject(projects.find(p => p.id === e.target.value) || null); }}><option value="">Save to a project…</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="subtle-button" onClick={saveToProject} disabled={!selectedProjectId}><FolderOpen size={15}/> Save to project</button><button className="subtle-button" onClick={() => setAdvanced(!advanced)}><Gauge size={16}/> System status</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow">YOUR CREATIVE ENGINE</div><h1>What are we creating today?</h1><p>Choose a workflow, add your references, and shape the result.</p></div><div className="generate-project-actions"><select aria-label="Choose project" value={selectedProjectId} onChange={e => { void selectProject(e.target.value); }}><option value="">Save to a project…</option>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="subtle-button" onClick={saveToProject} disabled={!selectedProjectId}><FolderOpen size={15}/> Save to project</button><button className="subtle-button" onClick={() => setAdvanced(!advanced)}><Gauge size={16}/> System status</button></div></div>
+        {activeProject && <section className="active-project-panel"><div className="active-project-heading"><div><span className="eyebrow">ACTIVE PROJECT</span><h2>{activeProject.name}</h2><p>{activeProject.description || 'Continue creating in this project workspace.'}</p></div><button className="subtle-button" onClick={() => setActivePage('projects')}>Project details</button></div><div className="project-workspace-meta"><span>{projectCreations.length} saved generation{projectCreations.length === 1 ? '' : 's'}</span><span>{activeProject.settings ? 'Settings restored' : 'No saved settings yet'}</span></div>{projectCreations.length > 0 && <div className="creation-grid">{projectCreations.map(item => <article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Project source image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.prompt}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span></div></article>)}</div>}</section>}
         <div className="mode-grid">{modes.map(m => { const Icon = m.icon; return <button key={m.name} className={`mode-card ${mode === m.name ? 'selected' : ''}`} onClick={() => selectMode(m.name)}><div className="mode-icon"><Icon size={19}/></div><div className="mode-copy"><b>{m.name}</b><span>{m.description}</span></div>{mode === m.name && <Check className="mode-check" size={16}/>}</button>; })}</div>
         <div className="workspace-grid">
           <section className="editor-panel">
@@ -199,7 +219,7 @@ function App() {
       </div>
     {activePage === 'models' && <ModelManager />}
     {activePage === 'history' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">LIBRARY</span><h1>Generation history</h1><p>Your saved videos and source images.</p></div><button className="subtle-button" onClick={loadCreations}>Refresh</button></div>{creations.length ? <div className="creation-grid">{creations.map(item=><article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Starting image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.file_path}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span><button className="danger-button" onClick={()=>removeCreation(item.id)}>Delete video</button></div></article>)}</div>:<div className="utility-empty">No saved generations yet.</div>}</section>}
-    {activePage === 'projects' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">WORKSPACE</span><h1>Projects</h1><p>Create and organize named project records locally.</p></div></div><div className="project-create"><h2>Create a project</h2><label>Project name<input value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder="e.g. Product launch film"/></label><label>Description <span className="muted-inline">Optional</span><textarea value={projectDescription} onChange={e=>setProjectDescription(e.target.value)} rows={3} placeholder="What are you creating?"/></label><button className="generate-btn" onClick={createProject}>Create project</button>{systemError&&<p className="utility-error">{systemError}</p>}</div><div className="project-list">{projects.length?projects.map(project=><article className="project-card" key={project.id}><button className="project-open" onClick={() => openProject(project)}><div><h3>{project.name}</h3><p>{project.description||'No description'}</p><small>{project.settings ? 'Saved Generate settings · ' : ''}Created {new Date(project.created_at).toLocaleString()}</small></div><span className="project-open-hint">Open project →</span></button><button className="danger-button" onClick={()=>removeProject(project.id)}>Delete</button></article>):<div className="utility-empty">No projects yet.</div>}</div></section>}
+    {activePage === 'projects' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">WORKSPACE</span><h1>Projects</h1><p>Create and organize named project records locally.</p></div></div><div className="project-create"><h2>Create a project</h2><label>Project name<input value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder="e.g. Product launch film"/></label><label>Description <span className="muted-inline">Optional</span><textarea value={projectDescription} onChange={e=>setProjectDescription(e.target.value)} rows={3} placeholder="What are you creating?"/></label><button className="generate-btn" onClick={createProject}>Create project</button>{systemError&&<p className="utility-error">{systemError}</p>}</div><div className="project-list">{projects.length?projects.map(project=><article className="project-card" key={project.id}><button className="project-open" onClick={() => openProject(project)}><div><h3>{project.name}</h3><p>{project.description||'No description'}</p><small>{project.settings ? 'Saved Generate settings · ' : ''}Created {new Date(project.created_at).toLocaleString()}</small></div><span className="project-open-hint">Open project →</span></button><button className="danger-button" onClick={()=>removeProject(project.id)}>Delete</button></article>):<div className="utility-empty">No projects yet.</div>}</div>{activeProject && <div className="project-workspace"><div className="utility-head"><div><span className="eyebrow">OPEN PROJECT</span><h2>{activeProject.name}</h2><p>{activeProject.description || 'Project workspace and saved media.'}</p></div><button className="subtle-button" onClick={() => openProject(activeProject)}>Refresh workspace</button></div><div className="project-workspace-meta"><span>{projectCreations.length} saved generation{projectCreations.length === 1 ? '' : 's'}</span><span>{activeProject.settings ? 'Generation settings saved' : 'No saved settings yet'}</span></div>{projectCreations.length ? <div className="creation-grid">{projectCreations.map(item => <article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Project source image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.prompt}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span></div></article>)}</div> : <div className="utility-empty">No generated media saved to this project yet. Generate a video, then use Save to Project in the Generate tab.</div>}<button className="generate-btn" onClick={() => { setActivePage('generate'); setNotice(`Continue working on “${activeProject.name}”.`); }}>Continue in Generate</button></div>}</section>}
     {activePage === 'settings' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">SYSTEM</span><h1>Settings & hardware</h1><p>Live NVIDIA telemetry, refreshed every three seconds.</p></div><button className="subtle-button" onClick={loadGpu}>Refresh</button></div><div className="telemetry-grid">{gpuInfo?.available?<><div className="telemetry-card"><span>GPU</span><b>{gpuInfo.name}</b></div><div className="telemetry-card"><span>GPU utilization</span><b>{gpuInfo.gpu_utilization}%</b><div className="telemetry-track"><i style={{width:`${gpuInfo.gpu_utilization}%`}}/></div></div><div className="telemetry-card"><span>VRAM used</span><b>{(gpuInfo.used_vram_mb/1024).toFixed(1)} / {(gpuInfo.total_vram_mb/1024).toFixed(1)} GB</b><div className="telemetry-track"><i style={{width:`${Math.min(100,gpuInfo.used_vram_mb/gpuInfo.total_vram_mb*100)}%`}}/></div></div><div className="telemetry-card"><span>Free VRAM</span><b>{(gpuInfo.free_vram_mb/1024).toFixed(1)} GB</b></div><div className="telemetry-card"><span>Temperature</span><b>{gpuInfo.temperature_c} °C</b></div><div className="telemetry-card"><span>CUDA</span><b>{gpuInfo.cuda_available?`Available · ${gpuInfo.cuda||''}`:'Not detected by backend Python'}</b></div></>:<div className="utility-empty">NVIDIA telemetry unavailable. Check backend and nvidia-smi.</div>}</div><div className="settings-note"><b>Generation support</b><p>Image-to-Video is connected to FramePack. Text-to-Video, Video-to-Video and Upscaling still need compatible model pipelines. Resolution and aspect-ratio controls are not yet wired to FramePack.</p></div></section>}
 
     </main>
