@@ -35,7 +35,7 @@ class GenerateRequest(BaseModel):
     mode: Literal["image_to_video", "text_to_video", "video_to_video", "upscaling"]
     prompt: str = Field(default="", max_length=10000)
     negative_prompt: str = Field(default="", max_length=10000)
-    duration_seconds: int = Field(default=5, ge=1, le=30)
+    duration_seconds: int = Field(default=5, ge=1, le=120)
     aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
     resolution: Literal["480p", "720p", "1080p"] = "480p"
 
