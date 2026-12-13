@@ -148,3 +148,21 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - The selected value is validated in the frontend before submission.
 - The backend generation endpoint and settings-validation model both accept the same 1–120 second range.
 - FramePack receives the requested duration value through its existing `duration_seconds` parameter. Actual maximum duration, memory use, and generation time remain dependent on the installed FramePack build and available hardware.
+
+
+## v0.4.5 reference image picker and compact creations
+
+- Image-to-Video now supports selecting up to eight additional reference images and displays removable thumbnails.
+- Important current connector limitation: the supplied FramePack `/process` API contract accepts one starting image. Additional reference images are therefore selected and previewed in the UI but are not sent to FramePack yet; they do not influence the generated video until a FramePack endpoint/model adapter that supports multiple reference images is connected.
+- The generated video is displayed in a compact creation card with a fixed 240px width (responsive on narrow screens).
+
+
+## v0.4.6 – Start-image previews and persistent generation history
+
+- The selected starting image is previewed in the upload area.
+- Completed generations save a copy of the starting image alongside the MP4.
+- The backend records generation metadata in `outputs/history.json`.
+- On app startup, LocalAIStudio loads saved history and restores video cards in **Your creations**.
+- Each history card includes the starting-image thumbnail, video preview, download link, timestamp, and full saved MP4 path.
+- History is local to this installation and remains available after refreshing/restarting the frontend, provided the `outputs` folder is kept.
+- Older videos created before this history feature are not automatically backfilled because their original starting-image metadata may not exist.

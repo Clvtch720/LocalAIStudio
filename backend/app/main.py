@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 from typing import Literal
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,6 +18,7 @@ app.include_router(models_router)
 
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "localai-studio-uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+HISTORY_FILE = OUTPUT_DIR / "history.json"
 
 app.add_middleware(
     CORSMiddleware,
@@ -139,11 +141,66 @@ async def create_generation(
             duration_seconds, latent_window_size, steps, cfg, gs, rs,
             gpu_memory_preservation, use_teacache, mp4_crf,
         )
+        # Persist the original starting image beside the generated video so
+        # history cards can restore their thumbnail after the app is reloaded.
+        generation_id = uuid.uuid4().hex[:12]
+        image_suffix = suffix if suffix in {".png", ".jpg", ".jpeg", ".webp"} else ".png"
+        saved_image = OUTPUT_DIR / f"start-{generation_id}{image_suffix}"
+        shutil.copy2(temp_path, saved_image)
+        result["start_image"] = f"/api/v1/outputs/images/{saved_image.name}"
+        result["file_path"] = str((OUTPUT_DIR / result["filename"]).resolve())
+        entry = {
+            "id": generation_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "filename": result["filename"],
+            "video": result["video"],
+            "file_path": result["file_path"],
+            "start_image": result["start_image"],
+            "start_image_path": str(saved_image.resolve()),
+            "prompt": prompt,
+            "duration_seconds": duration_seconds,
+        }
+        try:
+            history = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+            if not isinstance(history, list):
+                history = []
+        except (json.JSONDecodeError, OSError):
+            history = []
+        history.insert(0, entry)
+        temp_history = HISTORY_FILE.with_suffix(".json.tmp")
+        temp_history.write_text(json.dumps(history, indent=2), encoding="utf-8")
+        temp_history.replace(HISTORY_FILE)
+        result["id"] = generation_id
         return result
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"FramePack generation failed: {exc}") from exc
     finally:
         temp_path.unlink(missing_ok=True)
+
+@app.get("/api/v1/generations/history")
+def generation_history():
+    """Return saved generation records whose video files still exist."""
+    try:
+        records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+    except (json.JSONDecodeError, OSError):
+        records = []
+    valid = []
+    for record in records if isinstance(records, list) else []:
+        filename = record.get("filename", "")
+        if Path(filename).name == filename and filename.endswith(".mp4") and (OUTPUT_DIR / filename).is_file():
+            valid.append(record)
+    return {"items": valid}
+
+
+@app.get("/api/v1/outputs/images/{filename}")
+def get_output_image(filename: str):
+    if Path(filename).name != filename or not filename.startswith("start-"):
+        raise HTTPException(status_code=404, detail="Image not found.")
+    target = OUTPUT_DIR / filename
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Image not found.")
+    return FileResponse(target)
+
 
 @app.get("/api/v1/outputs/{filename}")
 def get_output(filename: str):

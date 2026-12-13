@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 
 type Mode = 'Image to Video' | 'Text to Video' | 'Video to Video' | 'Upscaling';
+type Creation = {
+  id: string; created_at: string; filename: string; video: string;
+  file_path: string; start_image: string; prompt: string; duration_seconds: number;
+};
 const modes: { name: Mode; icon: typeof Video; description: string }[] = [
   { name: 'Image to Video', icon: ImagePlus, description: 'Animate a still image with a prompt.' },
   { name: 'Text to Video', icon: WandSparkles, description: 'Create a video from a written idea.' },
@@ -33,11 +37,28 @@ function App() {
   const [framepackStatus, setFramepackStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [videoUrl, setVideoUrl] = useState('');
   const [videoName, setVideoName] = useState('');
+  const [creations, setCreations] = useState<Creation[]>([]);
+  const startImagePreview = useMemo(() => file && file.type.startsWith('image/') ? URL.createObjectURL(file) : '', [file]);
+  useEffect(() => () => { if (startImagePreview) URL.revokeObjectURL(startImagePreview); }, [startImagePreview]);
+
+  async function loadCreations() {
+    try {
+      const response = await fetch('http://127.0.0.1:8765/api/v1/generations/history');
+      if (!response.ok) return;
+      const data = await response.json();
+      setCreations((data.items || []).map((item: Creation) => ({
+        ...item,
+        video: `http://127.0.0.1:8765${item.video}`,
+        start_image: `http://127.0.0.1:8765${item.start_image}`,
+      })));
+    } catch { /* History will load when the backend is available. */ }
+  }
 
   useEffect(() => {
     fetch('http://127.0.0.1:8765/health').then(r => r.ok ? r.json() : Promise.reject())
       .then(() => setApiStatus('online')).catch(() => setApiStatus('offline'));
     fetch('http://127.0.0.1:8765/api/v1/framepack/status').then(r => r.json()).then(data => setFramepackStatus(data.available ? 'online' : 'offline')).catch(() => setFramepackStatus('offline'));
+    loadCreations();
   }, []);
 
   const accepts = mode === 'Video to Video' || mode === 'Upscaling' ? 'video/*' : 'image/*';
@@ -76,7 +97,8 @@ function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'FramePack generation failed.');
       setVideoUrl(`http://127.0.0.1:8765${data.video}`); setVideoName(data.filename || 'Generated video');
-      setNotice(`Generation completed. Saved to ${data.output_dir}`);
+      await loadCreations();
+      setNotice(`Generation completed. Saved to ${data.file_path || data.output_dir}`);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not connect to FramePack.'); }
     finally { setBusy(false); }
   }
@@ -105,7 +127,7 @@ function App() {
         <div className="workspace-grid">
           <section className="editor-panel">
             <div className="panel-heading"><div><span className="step">01</span><div><h2>Build your scene</h2><p>{modes.find(m => m.name === mode)?.description}</p></div></div><button className="more-btn"><MoreHorizontal size={19}/></button></div>
-            {mode !== 'Text to Video' && <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>{mode === 'Image to Video' ? 'PNG, JPG, WEBP' : 'MP4, MOV, WEBM'}</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => setFile(e.target.files?.[0] || null)}/>{file ? <><div className="file-icon"><Check size={20}/></div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null);}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>{mode === 'Image to Video' ? 'Add the image you want to bring to life.' : 'Choose a local video file to process.'}</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div>}
+            {mode !== 'Text to Video' && <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>{mode === 'Image to Video' ? 'PNG, JPG, WEBP' : 'MP4, MOV, WEBM'}</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => setFile(e.target.files?.[0] || null)}/>{file ? <><div className="file-icon">{startImagePreview ? <img className="start-image-preview" src={startImagePreview} alt="Starting image preview"/> : <Check size={20}/>}</div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null);}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>{mode === 'Image to Video' ? 'Add the image you want to bring to life.' : 'Choose a local video file to process.'}</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div>}
             {mode === 'Image to Video' && <div className="reference-block">
               <div className="reference-row">
                 <div className="field-title"><label>Additional reference images</label><span>Optional · up to 8 images</span></div>
@@ -135,7 +157,7 @@ function App() {
           </aside>
         </div>
         {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15}/></button></div>}
-        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>Generated videos will appear here.</p></div></div><button className="subtle-button" onClick={() => setNotice('Your generation history will be stored locally in a future milestone.')}>View history <ArrowUp size={14}/></button></div>{videoUrl ? <div className="creation-grid"><article className="creation-card"><video controls playsInline src={videoUrl}/><div className="creation-card-info"><b title={videoName}>{videoName}</b><a href={videoUrl} download={videoName}><Download size={13}/> Download MP4</a></div></article></div> : <div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with preview, download, and rerun options.</span></div>}</section>
+        <section className="results-section"><div className="results-heading"><div><span className="step">03</span><div><h2>Your creations</h2><p>{creations.length ? `${creations.length} saved video${creations.length === 1 ? '' : 's'} · history is stored locally` : 'Generated videos will appear here.'}</p></div></div><button className="subtle-button" onClick={loadCreations}>Refresh history <ArrowUp size={14}/></button></div>{creations.length ? <div className="creation-grid">{creations.map(item => <article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Starting image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b title={item.filename}>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path" title={item.file_path}>Saved: {item.file_path}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span></div></article>)}</div> : <div className="empty-results"><div className="empty-art"><div className="art-frame"><MonitorPlay size={30}/><Play size={13} className="play-mark"/></div><div className="art-spark"><Sparkles size={16}/></div></div><b>Your next creation starts here</b><span>Once you generate a video, it will show up here with its starting image, saved path, preview, and download.</span></div>}</section>
         <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
       </div>
     {activePage === 'models' && <ModelManager />}
