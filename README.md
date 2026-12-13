@@ -2,11 +2,11 @@
 
 Beginner-friendly local AI video generation desktop app scaffold.
 
-## Current status
-- React/Vite desktop UI scaffold with four workflows.
-- FastAPI local backend with health and capability endpoints.
-- Tauri 2 desktop wrapper.
-- AI inference is intentionally a stub: no model is downloaded or run yet.
+## Current status (v0.6.0)
+- React/Vite desktop UI and Tauri 2 wrapper with four planned beginner-friendly workflows.
+- FastAPI local backend with a live per-mode capability registry.
+- Image-to-Video is integrated through FramePack and an optional configured ComfyUI API workflow.
+- Text-to-Video, Video-to-Video, and Video Upscaling are visible as roadmap workflows but are not yet connected to inference. The UI and API prevent unsupported jobs from being submitted.
 
 ## Requirements (Windows 10)
 - Windows 10 version 1809 or newer recommended, with Microsoft Edge WebView2 Runtime.
@@ -289,3 +289,62 @@ Profile application restores settings and saved asset identifiers only; it does 
 - Preserve the existing Hugging Face model library and installed-model selection. Selecting a library model is still a library preference only: downloaded weights are not loaded into VRAM or used by the current FramePack connector.
 
 Current inference support remains Image-to-Video through the configured FramePack `/process` service. Text-to-Video, Video-to-Video, and Upscaling still require separate tested inference adapters. Compatibility values are planning estimates, not benchmark results or guaranteed requirements.
+
+
+## v0.5.9 — ComfyUI inference adapter
+
+LocalAIStudio now includes a second real inference connector: ComfyUI's HTTP API. This is a workflow adapter, not a bundled model. Install and run ComfyUI separately, install the model/custom nodes your workflow needs, and export the graph using **Save (API Format)**.
+
+Configure the LocalAIStudio backend environment before starting it:
+
+```env
+COMFYUI_URL=http://127.0.0.1:8188
+COMFYUI_WORKFLOW_FILE=C:/AI/ComfyUI/workflows/localai_api.json
+COMFYUI_PROMPT_NODE_ID=6
+COMFYUI_PROMPT_INPUT=text
+COMFYUI_IMAGE_NODE_ID=10
+COMFYUI_IMAGE_INPUT=image
+# Optional: map additional workflow inputs by node ID and input key
+COMFYUI_NEGATIVE_NODE_ID=7
+COMFYUI_NEGATIVE_INPUT=text
+COMFYUI_SEED_NODE_ID=3
+COMFYUI_SEED_INPUT=seed
+COMFYUI_DURATION_NODE_ID=12
+COMFYUI_DURATION_INPUT=length
+COMFYUI_STEPS_NODE_ID=3
+COMFYUI_STEPS_INPUT=steps
+COMFYUI_CFG_NODE_ID=3
+COMFYUI_CFG_INPUT=cfg
+COMFYUI_TIMEOUT_SECONDS=3600
+COMFYUI_POLL_SECONDS=2
+```
+
+Node IDs and input names must match the API-format workflow exactly. Prompt and image mappings are required. Negative prompt, seed, duration, steps, and CFG mappings are optional. The workflow must produce a video file through a supported video output node (for example, VideoHelperSuite's VHS Video Combine). LocalAIStudio uploads the starting image, submits the graph, waits for completion, and copies the returned video into its normal output/history library.
+
+In Generate → Advanced, choose **ComfyUI workflow** after the backend reports it as reachable and configured. If the option remains disabled, inspect `GET /api/v1/comfyui/status` for the connection or workflow mapping error. The engine validation and queue APIs also check configuration before accepting a job.
+
+**Important limitations:** ComfyUI itself, model weights, custom nodes, and workflow JSON are not bundled. Compatibility and VRAM use depend on the graph and selected model; no 8 GB guarantee is made. Only Image-to-Video is integrated in LocalAIStudio's current UI. Parameters not mapped to a workflow node remain controlled by the graph. FramePack remains the default engine.
+
+
+## v0.6.0 — Multi-workflow studio foundation
+
+This release aligns the Generate workspace with the product direction: a beginner-friendly local video studio with the straightforward interaction style of hosted tools such as Kling AI, while keeping advanced engine configuration optional. The four first-class workflows are Image to Video, Text to Video, Video to Video, and Video Upscaling.
+
+- Add a live capability registry at `GET /api/v1/capabilities`, reporting actual mode availability and which installed engines can run each mode.
+- Capability status is derived from the FramePack connection and the configured ComfyUI workflow; a downloaded library model is not incorrectly treated as an active inference engine.
+- Show `Ready` or `Coming soon` on each workflow card and explain unavailable workflow requirements in the Generate workspace.
+- Keep the positive and negative prompt controls visible as the shared creative controls; show the planned input expectations for workflows that are not connected yet.
+- Only show the active Image-to-Video starting-image uploader for the currently supported mode, avoiding the misleading appearance that video input or text-only generation is already functional.
+- Include the selected workflow mode in queue submissions and reject unsupported modes at the API boundary, even if a client bypasses the UI.
+- Preserve existing projects, profiles, queue, history, Model Manager, FramePack, and ComfyUI integration.
+
+### Actual support in v0.6.0
+
+| Workflow | Status | Current engine support |
+|---|---|---|
+| Image to Video | Integrated | FramePack; ComfyUI when an API workflow is configured |
+| Text to Video | Coming soon | No native text-to-video pipeline connected |
+| Video to Video | Coming soon | No source-video transformation pipeline connected |
+| Video Upscaling | Coming soon | No upscaling pipeline connected |
+
+This is a workflow-foundation release, not a claim that all four inference pipelines are complete. Reference images remain visible in the Image-to-Video UI, but the existing FramePack `/process` contract consumes only its starting image; additional references are not yet passed into inference. Resolution and aspect-ratio settings are also still preferences until a selected model/workflow explicitly maps them.

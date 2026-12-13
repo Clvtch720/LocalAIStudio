@@ -3,6 +3,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 from app.services.model_manager import CATALOG, manager
 from app.services.compatibility import compatibility_report
+from app.services.comfyui import comfyui_status
 
 router = APIRouter(prefix="/api/v1/models", tags=["models"])
 
@@ -27,26 +28,28 @@ def runtime_status():
     report = compatibility_report()
     framepack_profile = next((item for item in report.get("models", []) if item.get("model_id") == "framepack-candidate"), None)
     return {
-        "generation_engine": {
-            "id": "framepack-service",
-            "name": "FramePack service",
-            "adapter_available": True,
-            "supported_modes": ["image_to_video"],
-            "endpoint": "configured FramePack /process connector",
-        },
+        "generation_engines": [
+            {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "configured": True, "supported_modes": ["image_to_video"], "endpoint": "configured FramePack /process connector"},
+            {"id": "comfyui-service", "name": "ComfyUI workflow", "adapter_available": True, **comfyui_status(), "supported_modes": ["image_to_video"]},
+        ],
+        "generation_engine": {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "supported_modes": ["image_to_video"]},
         "active_library_model": active,
         "installed_model_count": len(installed_models),
         "compatibility": framepack_profile,
         "hardware": {"gpu": report.get("gpu"), "system_memory": report.get("system_memory")},
-        "disclaimer": "Downloaded/selected library models are not automatically loaded or used for inference. Generation currently runs through the configured FramePack service.",
+        "disclaimer": "Downloaded/selected library models are not automatically loaded or used for inference. FramePack and a separately configured ComfyUI API workflow are available as inference connectors.",
     }
 
 @router.post("/validate-generation")
 def validate_generation(request: RuntimeValidationRequest):
+    comfy = comfyui_status()
     supported_engines = {"framepack-service": ["image_to_video"]}
+    if comfy.get("configured"):
+        supported_engines["comfyui-service"] = ["image_to_video"]
     supported_modes = supported_engines.get(request.engine_id)
     if supported_modes is None:
-        return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": ["No inference adapter is integrated for this engine. Select the FramePack service for Image to Video."], "warnings": []}
+        reason = "ComfyUI is not configured. Set its URL, API workflow file, and prompt/image node mappings." if request.engine_id == "comfyui-service" else "No inference adapter is integrated for this engine."
+        return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": [reason], "warnings": []}
     if request.mode not in supported_modes:
         return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": [f"{request.mode} is not supported by {request.engine_id}."], "warnings": []}
     report = compatibility_report()

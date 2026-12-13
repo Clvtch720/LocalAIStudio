@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from app.services.framepack import OUTPUT_DIR
+
+COMFYUI_URL = os.getenv("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
+WORKFLOW_FILE = Path(os.getenv("COMFYUI_WORKFLOW_FILE", "")).expanduser() if os.getenv("COMFYUI_WORKFLOW_FILE") else None
+PROMPT_NODE_ID = os.getenv("COMFYUI_PROMPT_NODE_ID", "")
+PROMPT_INPUT = os.getenv("COMFYUI_PROMPT_INPUT", "text")
+NEGATIVE_NODE_ID = os.getenv("COMFYUI_NEGATIVE_NODE_ID", "")
+NEGATIVE_INPUT = os.getenv("COMFYUI_NEGATIVE_INPUT", "text")
+IMAGE_NODE_ID = os.getenv("COMFYUI_IMAGE_NODE_ID", "")
+IMAGE_INPUT = os.getenv("COMFYUI_IMAGE_INPUT", "image")
+SEED_NODE_ID = os.getenv("COMFYUI_SEED_NODE_ID", "")
+SEED_INPUT = os.getenv("COMFYUI_SEED_INPUT", "seed")
+DURATION_NODE_ID = os.getenv("COMFYUI_DURATION_NODE_ID", "")
+DURATION_INPUT = os.getenv("COMFYUI_DURATION_INPUT", "duration")
+STEPS_NODE_ID = os.getenv("COMFYUI_STEPS_NODE_ID", "")
+STEPS_INPUT = os.getenv("COMFYUI_STEPS_INPUT", "steps")
+CFG_NODE_ID = os.getenv("COMFYUI_CFG_NODE_ID", "")
+CFG_INPUT = os.getenv("COMFYUI_CFG_INPUT", "cfg")
+POLL_SECONDS = max(1.0, float(os.getenv("COMFYUI_POLL_SECONDS", "2")))
+TIMEOUT_SECONDS = max(60, int(os.getenv("COMFYUI_TIMEOUT_SECONDS", "3600")))
+
+
+def _request(path: str, data: bytes | None = None, headers: dict[str, str] | None = None, timeout: int = 20) -> bytes:
+    request = Request(f"{COMFYUI_URL}{path}", data=data, headers=headers or {}, method="POST" if data is not None else "GET")
+    with urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def _workflow() -> dict[str, Any]:
+    if WORKFLOW_FILE is None or not WORKFLOW_FILE.is_file():
+        raise RuntimeError("ComfyUI workflow is not configured. Set COMFYUI_WORKFLOW_FILE to an API-format workflow JSON file.")
+    try:
+        data = json.loads(WORKFLOW_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not read ComfyUI workflow JSON: {exc}") from exc
+    if not isinstance(data, dict) or not data:
+        raise RuntimeError("ComfyUI workflow must be a non-empty API-format JSON object.")
+    required = [(PROMPT_NODE_ID, PROMPT_INPUT, "positive prompt"), (IMAGE_NODE_ID, IMAGE_INPUT, "input image")]
+    missing = [label for node_id, input_name, label in required if not node_id or node_id not in data or input_name not in data[node_id].get("inputs", {})]
+    if NEGATIVE_NODE_ID and (NEGATIVE_NODE_ID not in data or NEGATIVE_INPUT not in data[NEGATIVE_NODE_ID].get("inputs", {})):
+        missing.append("negative prompt mapping")
+    optional_mappings = [
+        (SEED_NODE_ID, SEED_INPUT, "seed mapping"),
+        (DURATION_NODE_ID, DURATION_INPUT, "duration mapping"),
+        (STEPS_NODE_ID, STEPS_INPUT, "steps mapping"),
+        (CFG_NODE_ID, CFG_INPUT, "CFG mapping"),
+    ]
+    for node_id, input_name, label in optional_mappings:
+        if node_id and (node_id not in data or input_name not in data[node_id].get("inputs", {})):
+            missing.append(label)
+    if missing:
+        raise RuntimeError("ComfyUI workflow node mapping is invalid: " + ", ".join(missing) + ". Check the configured node IDs and input names.")
+    return data
+
+
+def comfyui_status() -> dict[str, Any]:
+    configured = WORKFLOW_FILE is not None and bool(PROMPT_NODE_ID and IMAGE_NODE_ID)
+    try:
+        raw = _request("/system_stats", timeout=5)
+        stats = json.loads(raw.decode("utf-8"))
+        workflow_ok = False
+        workflow_error = None
+        if configured:
+            try:
+                _workflow()
+                workflow_ok = True
+            except Exception as exc:
+                workflow_error = str(exc)
+        return {
+            "available": True,
+            "configured": bool(configured and workflow_ok),
+            "url": COMFYUI_URL,
+            "workflow_file": str(WORKFLOW_FILE) if WORKFLOW_FILE else None,
+            "workflow_valid": workflow_ok,
+            "workflow_error": workflow_error,
+            "system": stats.get("system", {}),
+            "message": "ComfyUI is reachable and the workflow is configured." if configured and workflow_ok else "ComfyUI is reachable, but workflow configuration is incomplete.",
+        }
+    except Exception as exc:
+        return {
+            "available": False,
+            "configured": False,
+            "url": COMFYUI_URL,
+            "workflow_file": str(WORKFLOW_FILE) if WORKFLOW_FILE else None,
+            "workflow_valid": False,
+            "message": f"ComfyUI is not reachable: {exc}",
+        }
+
+
+def _upload_image(image_path: str) -> str:
+    boundary = f"----LocalAIStudio{uuid.uuid4().hex}"
+    filename = Path(image_path).name
+    content = Path(image_path).read_bytes()
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{filename}\"\r\n"
+        "Content-Type: application/octet-stream\r\n\r\n"
+    ).encode() + content + f"\r\n--{boundary}--\r\n".encode()
+    raw = _request("/upload/image", body, {"Content-Type": f"multipart/form-data; boundary={boundary}"}, timeout=120)
+    result = json.loads(raw.decode("utf-8"))
+    name = result.get("name")
+    if not name:
+        raise RuntimeError(f"ComfyUI did not return an uploaded image name: {result!r}")
+    return str(name)
+
+
+def _find_video_outputs(history_item: dict[str, Any]) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    outputs = history_item.get("outputs", {})
+    if not isinstance(outputs, dict):
+        return found
+    for node_output in outputs.values():
+        if not isinstance(node_output, dict):
+            continue
+        for key in ("videos", "gifs", "images"):
+            values = node_output.get(key, [])
+            if not isinstance(values, list):
+                continue
+            for item in values:
+                if isinstance(item, dict) and Path(str(item.get("filename", ""))).suffix.lower() in {".mp4", ".webm", ".mov", ".mkv"}:
+                    found.append(item)
+    return found
+
+
+def generate_video(image_path: str, prompt: str, negative_prompt: str = "", seed: int = 31337, duration_seconds: float = 5, steps: int = 25, cfg: float = 1.0, **_settings: Any) -> dict[str, Any]:
+    workflow = copy.deepcopy(_workflow())
+    uploaded_name = _upload_image(image_path)
+    workflow[PROMPT_NODE_ID]["inputs"][PROMPT_INPUT] = prompt
+    workflow[IMAGE_NODE_ID]["inputs"][IMAGE_INPUT] = uploaded_name
+    if NEGATIVE_NODE_ID:
+        workflow[NEGATIVE_NODE_ID]["inputs"][NEGATIVE_INPUT] = negative_prompt
+    if SEED_NODE_ID:
+        workflow[SEED_NODE_ID]["inputs"][SEED_INPUT] = int(seed)
+    if DURATION_NODE_ID:
+        workflow[DURATION_NODE_ID]["inputs"][DURATION_INPUT] = float(duration_seconds)
+    if STEPS_NODE_ID:
+        workflow[STEPS_NODE_ID]["inputs"][STEPS_INPUT] = int(steps)
+    if CFG_NODE_ID:
+        workflow[CFG_NODE_ID]["inputs"][CFG_INPUT] = float(cfg)
+
+    payload = json.dumps({"prompt": workflow, "client_id": f"localai-studio-{uuid.uuid4().hex}"}).encode()
+    queued = json.loads(_request("/prompt", payload, {"Content-Type": "application/json"}, timeout=30).decode())
+    prompt_id = queued.get("prompt_id")
+    if not prompt_id:
+        raise RuntimeError(f"ComfyUI did not accept the workflow: {queued!r}")
+
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    history_item: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        try:
+            history = json.loads(_request(f"/history/{prompt_id}", timeout=15).decode())
+            candidate = history.get(prompt_id)
+            if candidate and candidate.get("outputs"):
+                history_item = candidate
+                break
+        except (URLError, TimeoutError, json.JSONDecodeError):
+            pass
+        time.sleep(POLL_SECONDS)
+    if history_item is None:
+        raise TimeoutError(f"ComfyUI job {prompt_id} did not finish within {TIMEOUT_SECONDS} seconds.")
+
+    videos = _find_video_outputs(history_item)
+    if not videos:
+        raise RuntimeError("ComfyUI completed the workflow but returned no video output. Ensure the workflow ends with a video output node (for example, VHS Video Combine).")
+    selected = videos[-1]
+    query = urlencode({"filename": selected["filename"], "subfolder": selected.get("subfolder", ""), "type": selected.get("type", "output")})
+    video_bytes = _request(f"/view?{query}", timeout=120)
+    suffix = Path(str(selected["filename"])).suffix.lower()
+    if suffix not in {".mp4", ".webm", ".mov", ".mkv"}:
+        suffix = ".mp4"
+    target = OUTPUT_DIR / f"comfyui-{uuid.uuid4().hex[:12]}{suffix}"
+    staging = target.with_suffix(target.suffix + ".part")
+    try:
+        staging.write_bytes(video_bytes)
+        if not staging.stat().st_size:
+            raise RuntimeError("ComfyUI returned an empty video file.")
+        staging.replace(target)
+    except Exception:
+        staging.unlink(missing_ok=True)
+        raise
+    return {"success": True, "video": f"/api/v1/outputs/{target.name}", "filename": target.name, "size_bytes": target.stat().st_size, "output_dir": str(OUTPUT_DIR)}
