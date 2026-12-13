@@ -19,6 +19,7 @@ app.include_router(models_router)
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "localai-studio-uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 HISTORY_FILE = OUTPUT_DIR / "history.json"
+PROJECTS_FILE = OUTPUT_DIR / "projects.json"
 
 app.add_middleware(
     CORSMiddleware,
@@ -223,3 +224,48 @@ def validate_generation(request: GenerateRequest):
         "message": "Settings validated. Use POST /api/v1/generations to run FramePack image-to-video.",
         "settings": request.model_dump(),
     }
+
+
+@app.get("/api/v1/projects")
+def list_projects():
+    try: items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
+    except (json.JSONDecodeError, OSError): items = []
+    return {"items": items if isinstance(items, list) else []}
+
+class ProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=1000)
+
+@app.post("/api/v1/projects")
+def create_project(request: ProjectRequest):
+    try: items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
+    except (json.JSONDecodeError, OSError): items = []
+    if not isinstance(items, list): items = []
+    name = request.name.strip()
+    if not name: raise HTTPException(status_code=400, detail="Project name is required.")
+    item = {"id": uuid.uuid4().hex[:12], "name": name, "description": request.description.strip(), "created_at": datetime.now(timezone.utc).isoformat()}
+    items.insert(0, item)
+    temp = PROJECTS_FILE.with_suffix(".json.tmp"); temp.write_text(json.dumps(items, indent=2), encoding="utf-8"); temp.replace(PROJECTS_FILE)
+    return item
+
+@app.delete("/api/v1/projects/{project_id}")
+def delete_project(project_id: str):
+    try: items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
+    except (json.JSONDecodeError, OSError): items = []
+    updated = [item for item in items if item.get("id") != project_id]
+    if len(updated) == len(items): raise HTTPException(status_code=404, detail="Project not found.")
+    PROJECTS_FILE.write_text(json.dumps(updated, indent=2), encoding="utf-8")
+    return {"deleted": True}
+
+@app.delete("/api/v1/generations/history/{generation_id}")
+def delete_generation(generation_id: str):
+    try: records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+    except (json.JSONDecodeError, OSError): records = []
+    target = next((r for r in records if r.get("id") == generation_id), None)
+    if not target: raise HTTPException(status_code=404, detail="Generation not found.")
+    filename = target.get("filename", "")
+    if Path(filename).name == filename and filename.endswith(".mp4"): (OUTPUT_DIR / filename).unlink(missing_ok=True)
+    image_name = Path(target.get("start_image_path", "")).name
+    if image_name.startswith("start-"): (OUTPUT_DIR / image_name).unlink(missing_ok=True)
+    HISTORY_FILE.write_text(json.dumps([r for r in records if r.get("id") != generation_id], indent=2), encoding="utf-8")
+    return {"deleted": True}

@@ -166,3 +166,10 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Each history card includes the starting-image thumbnail, video preview, download link, timestamp, and full saved MP4 path.
 - History is local to this installation and remains available after refreshing/restarting the frontend, provided the `outputs` folder is kept.
 - Older videos created before this history feature are not automatically backfilled because their original starting-image metadata may not exist.
+
+
+## v0.4.7 — History, Projects & Settings
+- Dedicated Generation History page with refresh, preview, saved path, download and safe deletion of a generation plus its saved starting image.
+- Locally persisted Projects records (create/list/delete) in `outputs/projects.json`. Projects are organizational records and do not yet attach generations to projects.
+- Settings & Hardware page with live NVIDIA telemetry polling (GPU utilization, VRAM, temperature, CUDA visibility).
+- Existing generation workflow and Model Manager retained. Text-to-Video, Video-to-Video and Upscaling remain placeholders pending model pipeline integration. Resolution/aspect-ratio controls are not yet wired to FramePack.
