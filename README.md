@@ -393,3 +393,64 @@ The backend checks the text workflow independently from the Image-to-Video workf
 - Actual GPU inference must be tested on the target machine after installing the chosen model and custom nodes.
 - Video-to-Video and Video Upscaling remain unavailable until dedicated input/output adapters are implemented.
 - Image-to-Video remains available through FramePack and the existing ComfyUI image workflow.
+
+
+## v0.6.2 — Video-to-Video workflow (ComfyUI)
+
+LocalAIStudio adds a Video-to-Video workflow backed by a dedicated ComfyUI API-format graph. In Generate, select a source MP4, MOV, or WEBM clip, optionally add up to four reference images, enter positive and negative prompts, and submit the job to the existing sequential queue. The source clip is previewed before submission. Successful outputs are saved to normal generation history, and a copy of the source clip is retained beside the generated result for provenance.
+
+This is a configurable adapter, not a bundled video model. The graph must include a video loader/input node, prompt conditioning, the desired video transformation model/nodes, and a supported video output node. Motion preservation, transformation strength, temporal consistency, and model-specific parameters are controlled by that graph.
+
+### ComfyUI Video-to-Video configuration
+
+Export the graph using **Save (API Format)** and configure these backend environment variables (example values only):
+
+```env
+COMFYUI_VIDEO_WORKFLOW_FILE=C:/AI/ComfyUI/workflows/video_to_video_api.json
+COMFYUI_VIDEO_SOURCE_NODE_ID=20
+COMFYUI_VIDEO_SOURCE_INPUT=video
+COMFYUI_VIDEO_PROMPT_NODE_ID=6
+COMFYUI_VIDEO_PROMPT_INPUT=text
+COMFYUI_VIDEO_NEGATIVE_NODE_ID=7
+COMFYUI_VIDEO_NEGATIVE_INPUT=text
+COMFYUI_VIDEO_SEED_NODE_ID=3
+COMFYUI_VIDEO_SEED_INPUT=seed
+COMFYUI_VIDEO_DURATION_NODE_ID=20
+COMFYUI_VIDEO_DURATION_INPUT=duration
+COMFYUI_VIDEO_STEPS_NODE_ID=3
+COMFYUI_VIDEO_STEPS_INPUT=steps
+COMFYUI_VIDEO_CFG_NODE_ID=3
+COMFYUI_VIDEO_CFG_INPUT=cfg
+COMFYUI_VIDEO_ASPECT_NODE_ID=20
+COMFYUI_VIDEO_ASPECT_INPUT=aspect_ratio
+COMFYUI_VIDEO_RESOLUTION_NODE_ID=20
+COMFYUI_VIDEO_RESOLUTION_INPUT=resolution
+COMFYUI_VIDEO_REFERENCE_NODE_IDS=31,32
+COMFYUI_VIDEO_REFERENCE_INPUTS=image
+```
+
+Only the workflow file, source-video node, and positive-prompt node are required. Negative prompt and parameter mappings are optional. `COMFYUI_VIDEO_REFERENCE_NODE_IDS` is a comma-separated list of image-loader node IDs. `COMFYUI_VIDEO_REFERENCE_INPUTS` may be one input name shared by all nodes, or a comma-separated list with one input name per node. The graph must expose a matching input on each configured node. The user may supply no more reference images than the number of mapped slots.
+
+The adapter uploads the source clip and reference images to ComfyUI's `/upload/image` endpoint, then substitutes the returned filenames into the mapped graph inputs. Confirm that the selected ComfyUI installation and video-loader/custom nodes accept video files through this endpoint. Some third-party workflows may require a different loader/upload convention and will need a matching adapter adjustment. The backend accepts source clips up to 500 MB and reference images up to 20 MB each.
+
+### v0.6.2 limitations
+
+- Actual ComfyUI inference depends on your own graph, model weights, custom nodes, and GPU. No universal Video-to-Video model is bundled.
+- Reference images are passed only to explicitly configured graph nodes; they are not automatically injected into arbitrary workflows.
+- The current graph interface maps up to four reference-image slots. It does not accept reference videos yet.
+- Upscaling remains Coming Soon and is still guarded by backend capability validation.
+- A configured workflow's availability means its JSON and node mappings validate; it does not guarantee that all custom nodes/models are installed or that the graph will fit available VRAM.
+
+
+### Current workflow availability after v0.6.2
+
+| Workflow | Status | Requirements |
+|---|---|---|
+| Image to Video | Integrated | FramePack or configured ComfyUI image workflow |
+| Text to Video | Integrated | Configured ComfyUI text workflow |
+| Video to Video | Integrated | Configured ComfyUI video workflow with a compatible video upload/loader node |
+| Video Upscaling | Coming Soon | Dedicated upscaling model/graph and output validation |
+
+“Integrated” means LocalAIStudio can validate the configured graph, submit it through the queue, and collect its MP4 result. It does not mean a model or custom node is bundled, nor does it guarantee that an arbitrary graph will run on the local GPU.
+
+When saving a Video-to-Video setup to a project, the source clip is copied into Project Assets when it is 100 MB or smaller, and its asset ID is stored with the project settings and project presets. Larger source clips can still be submitted directly (up to the 500 MB queue upload limit), but must be selected again after reopening the project. The queue keeps temporary source clips and reference images until the existing 30-day cleanup policy applies.

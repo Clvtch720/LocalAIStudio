@@ -31,7 +31,7 @@ def runtime_status():
     return {
         "generation_engines": [
             {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "configured": True, "supported_modes": ["image_to_video"], "endpoint": "configured FramePack /process connector"},
-            {"id": "comfyui-service", "name": "ComfyUI workflow", "adapter_available": True, **comfy, "supported_modes": (["image_to_video"] if comfy.get("configured") else []) + (["text_to_video"] if comfy.get("text_to_video_configured") else [])},
+            {"id": "comfyui-service", "name": "ComfyUI workflow", "adapter_available": True, **comfy, "supported_modes": (["image_to_video"] if comfy.get("configured") else []) + (["text_to_video"] if comfy.get("text_to_video_configured") else []) + (["video_to_video"] if comfy.get("video_to_video_configured") else [])},
         ],
         "generation_engine": {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "supported_modes": ["image_to_video"]},
         "active_library_model": active,
@@ -50,6 +50,8 @@ def validate_generation(request: RuntimeValidationRequest):
         comfy_modes.append("image_to_video")
     if comfy.get("text_to_video_configured"):
         comfy_modes.append("text_to_video")
+    if comfy.get("video_to_video_configured"):
+        comfy_modes.append("video_to_video")
     if comfy_modes:
         supported_engines["comfyui-service"] = comfy_modes
     supported_modes = supported_engines.get(request.engine_id)
