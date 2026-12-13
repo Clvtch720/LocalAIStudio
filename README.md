@@ -68,13 +68,13 @@ Keep this backend terminal open. The desktop frontend's Model Manager connects t
 
 ### Model Manager API
 
-- `GET /api/v1/models/catalog` — initial candidate catalog
-- `GET /api/v1/models/installed` — scans the model storage directory
-- `GET /api/v1/models/downloads` — download job statuses
-- `GET /api/v1/models/storage` — storage path and disk space
-- `POST /api/v1/models/downloads` — queue a Hugging Face repository download
-- `POST /api/v1/models/activate` — select an installed model
-- `DELETE /api/v1/models/installed/{model_id}` — delete an installed model
+- `GET /api/v1/models/catalog` â€” initial candidate catalog
+- `GET /api/v1/models/installed` â€” scans the model storage directory
+- `GET /api/v1/models/downloads` â€” download job statuses
+- `GET /api/v1/models/storage` â€” storage path and disk space
+- `POST /api/v1/models/downloads` â€” queue a Hugging Face repository download
+- `POST /api/v1/models/activate` â€” select an installed model
+- `DELETE /api/v1/models/installed/{model_id}` â€” delete an installed model
 
 The download request body is `{"repo_id":"owner/repository","accept_license":true}`. An optional Hugging Face access token can be sent as a Bearer authorization header. Tokens are used for the request and are not saved by the application.
 
@@ -146,7 +146,7 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 
 - The Image-to-Video duration field accepts any whole number from 1 through 120 seconds.
 - The selected value is validated in the frontend before submission.
-- The backend generation endpoint and settings-validation model both accept the same 1–120 second range.
+- The backend generation endpoint and settings-validation model both accept the same 1â€“120 second range.
 - FramePack receives the requested duration value through its existing `duration_seconds` parameter. Actual maximum duration, memory use, and generation time remain dependent on the installed FramePack build and available hardware.
 
 
@@ -157,7 +157,7 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - The generated video is displayed in a compact creation card with a fixed 240px width (responsive on narrow screens).
 
 
-## v0.4.6 – Start-image previews and persistent generation history
+## v0.4.6 â€“ Start-image previews and persistent generation history
 
 - The selected starting image is previewed in the upload area.
 - Completed generations save a copy of the starting image alongside the MP4.
@@ -168,14 +168,14 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Older videos created before this history feature are not automatically backfilled because their original starting-image metadata may not exist.
 
 
-## v0.4.7 — History, Projects & Settings
+## v0.4.7 â€” History, Projects & Settings
 - Dedicated Generation History page with refresh, preview, saved path, download and safe deletion of a generation plus its saved starting image.
 - Locally persisted Projects records (create/list/delete) in `outputs/projects.json`. Projects are organizational records and do not yet attach generations to projects.
 - Settings & Hardware page with live NVIDIA telemetry polling (GPU utilization, VRAM, temperature, CUDA visibility).
 - Existing generation workflow and Model Manager retained. Text-to-Video, Video-to-Video and Upscaling remain placeholders pending model pipeline integration. Resolution/aspect-ratio controls are not yet wired to FramePack.
 
 
-## v0.4.8 — Project save and resume workflow
+## v0.4.8 â€” Project save and resume workflow
 - Generate now includes a project selector and **Save to project** action.
 - Saves the current workflow, prompts, duration, aspect ratio, and resolution into the selected local project.
 - Selecting **Open project** on a project card returns to Generate and restores the saved settings.
@@ -183,7 +183,7 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Existing project records remain compatible; projects without saved settings continue to open with the current Generate defaults.
 
 
-## v0.4.9 — Complete project workspaces
+## v0.4.9 â€” Complete project workspaces
 - Projects now keep a list of linked generation IDs, while generated MP4s and their original starting images remain in the local outputs library. This avoids duplicating large media files and keeps existing generation history intact.
 - Saving to a project stores the current Generate settings and links the latest generated video/source-image pair when one is available.
 - Opening a project loads its saved settings and displays its linked generations in the Generate workspace, including source-image thumbnails, video playback, prompt, timestamp, and MP4 download.
@@ -192,7 +192,7 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Current FramePack pipeline persists the single starting image and generated MP4. Additional reference images remain preview-only and are not yet passed to FramePack or stored as project assets.
 
 
-## v0.5.0 — Project asset management
+## v0.5.0 â€” Project asset management
 
 - Add multiple image and video assets to a project workspace.
 - Organize assets with editable folder labels.
@@ -200,3 +200,13 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Store project assets locally under the configured output directory in `project-assets/`.
 - Enforce supported media extensions and a 100 MB per-file upload limit.
 - Deleting a project removes its project-asset files; deleting an individual asset does not affect other project media or generation history.
+
+
+## v0.5.1 â€” Restore complete generation setup when opening a project
+
+- Saving to a project now stores the selected starting image and up to eight additional reference images as project assets, then records their asset IDs in the project's generation settings.
+- Opening a project restores the starting image and saved reference images into the Generate tab as actual file objects, so the normal upload/generation flow can use the starting image without asking the user to select it again.
+- Restores workflow mode, positive and negative prompts, duration, aspect ratio, resolution, seed, steps, CFG, distilled guidance scale, TeaCache, and MP4 CRF.
+- Exposes the supported FramePack advanced controls and sends their values to the existing generation API.
+- Existing projects remain compatible. If a project has no saved start-image asset ID, the app attempts to restore the source image from its most recent linked generation.
+- Important connector limitation: the current FramePack `/process` contract accepts one starting image. Additional reference images are persisted and restored in the UI, but are not yet consumed by the current FramePack connector. Aspect ratio and resolution remain saved project preferences; the current FramePack connector does not apply them to inference.
