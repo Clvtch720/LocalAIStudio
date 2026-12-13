@@ -13,6 +13,51 @@ class DownloadRequest(BaseModel):
 class ActivateRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=200)
 
+
+class RuntimeValidationRequest(BaseModel):
+    engine_id: str = Field(default="framepack-service", min_length=1, max_length=80)
+    mode: str = Field(default="image_to_video", min_length=1, max_length=40)
+
+@router.get("/runtime")
+def runtime_status():
+    """Describe the actual inference adapter separately from downloaded model files."""
+    installed_models = manager.list_installed()
+    active_id = manager.storage_info().get("active_model_id")
+    active = next((item for item in installed_models if item["model_id"] == active_id), None)
+    report = compatibility_report()
+    framepack_profile = next((item for item in report.get("models", []) if item.get("model_id") == "framepack-candidate"), None)
+    return {
+        "generation_engine": {
+            "id": "framepack-service",
+            "name": "FramePack service",
+            "adapter_available": True,
+            "supported_modes": ["image_to_video"],
+            "endpoint": "configured FramePack /process connector",
+        },
+        "active_library_model": active,
+        "installed_model_count": len(installed_models),
+        "compatibility": framepack_profile,
+        "hardware": {"gpu": report.get("gpu"), "system_memory": report.get("system_memory")},
+        "disclaimer": "Downloaded/selected library models are not automatically loaded or used for inference. Generation currently runs through the configured FramePack service.",
+    }
+
+@router.post("/validate-generation")
+def validate_generation(request: RuntimeValidationRequest):
+    supported_engines = {"framepack-service": ["image_to_video"]}
+    supported_modes = supported_engines.get(request.engine_id)
+    if supported_modes is None:
+        return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": ["No inference adapter is integrated for this engine. Select the FramePack service for Image to Video."], "warnings": []}
+    if request.mode not in supported_modes:
+        return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": [f"{request.mode} is not supported by {request.engine_id}."], "warnings": []}
+    report = compatibility_report()
+    profile = next((item for item in report.get("models", []) if item.get("model_id") == "framepack-candidate"), None)
+    warnings = []
+    if not report.get("gpu", {}).get("available"):
+        warnings.append("GPU telemetry is unavailable; hardware fit cannot be checked.")
+    elif profile and profile.get("status") in {"limited", "incompatible", "unknown"}:
+        warnings.append(profile.get("reason", "Hardware compatibility needs review."))
+    return {"can_generate": True, "engine_id": request.engine_id, "mode": request.mode, "errors": [], "warnings": warnings, "hardware_estimate_only": True}
+
 @router.get("/catalog")
 def catalog():
     return {"models": CATALOG, "note": "Catalog entries are candidates, not verified 8GB compatibility claims. Model-specific adapters are added separately."}

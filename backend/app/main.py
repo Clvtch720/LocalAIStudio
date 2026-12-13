@@ -374,8 +374,9 @@ async def enqueue_generation(
     negative_prompt: str = Form(""), seed: int = Form(31337), duration_seconds: float = Form(5),
     latent_window_size: int = Form(9), steps: int = Form(25), cfg: float = Form(1.0),
     gs: float = Form(10.0), rs: float = Form(0.0), gpu_memory_preservation: float = Form(6),
-    use_teacache: bool = Form(True), mp4_crf: int = Form(16),
+    use_teacache: bool = Form(True), mp4_crf: int = Form(16), engine_id: str = Form("framepack-service"), model_library_preference_id: str = Form(""),
 ):
+    if engine_id != "framepack-service": raise HTTPException(status_code=400, detail="No inference adapter is integrated for the requested model engine. Use the FramePack service for Image to Video.")
     if not prompt.strip(): raise HTTPException(status_code=400, detail="A positive prompt is required.")
     if not image.content_type or not image.content_type.startswith("image/"): raise HTTPException(status_code=400, detail="Please upload a valid image file.")
     if not 1 <= duration_seconds <= 120 or not 1 <= latent_window_size <= 33 or not 1 <= steps <= 100: raise HTTPException(status_code=400, detail="One or more FramePack settings are outside the supported range.")
@@ -384,7 +385,7 @@ async def enqueue_generation(
     job_id = uuid.uuid4().hex[:12]
     saved_input = JOB_UPLOAD_DIR / f"{job_id}{suffix}"
     with saved_input.open("wb") as output: shutil.copyfileobj(image.file, output)
-    settings = {"prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf}
+    settings = {"prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None}
     now = datetime.now(timezone.utc).isoformat()
     _cleanup_old_queue_sources()
     jobs = _read_jobs()
