@@ -2,7 +2,7 @@
 
 Beginner-friendly local AI video generation desktop app scaffold.
 
-## Current status (v0.6.0)
+## Current status (v0.6.3)
 - React/Vite desktop UI and Tauri 2 wrapper with four planned beginner-friendly workflows.
 - FastAPI local backend with a live per-mode capability registry.
 - Image-to-Video is integrated through FramePack and an optional configured ComfyUI API workflow.
@@ -454,3 +454,32 @@ The adapter uploads the source clip and reference images to ComfyUI's `/upload/i
 “Integrated” means LocalAIStudio can validate the configured graph, submit it through the queue, and collect its MP4 result. It does not mean a model or custom node is bundled, nor does it guarantee that an arbitrary graph will run on the local GPU.
 
 When saving a Video-to-Video setup to a project, the source clip is copied into Project Assets when it is 100 MB or smaller, and its asset ID is stored with the project settings and project presets. Larger source clips can still be submitted directly (up to the 500 MB queue upload limit), but must be selected again after reopening the project. The queue keeps temporary source clips and reference images until the existing 30-day cleanup policy applies.
+
+## v0.6.3 — automatic inference-engine lifecycle management
+
+LocalAIStudio can now launch and stop its inference backends when the user changes workflow modes. It waits for the active generation to finish before changing engines, so a running inference is never terminated just because the user clicked another workflow tab. Moving between Text-to-Video and Video-to-Video keeps the same ComfyUI server alive; switching between FramePack and ComfyUI releases the previous LocalAIStudio-managed process. Leaving the Generate workspace releases the active managed engine, and backend shutdown stops any remaining managed engines.
+
+### Configure automatic launch (Windows PowerShell)
+
+Set these variables before starting the LocalAIStudio backend. Use the actual paths on your machine:
+
+```powershell
+$env:FRAMEPACK_LAUNCH_COMMAND = '"C:\AI\FramePack\.venv\Scripts\python.exe" "C:\AI\FramePack\demo_gradio.py" --server-name 127.0.0.1 --server-port 7860'
+$env:FRAMEPACK_WORKDIR = 'C:\AI\FramePack'
+$env:FRAMEPACK_URL = 'http://127.0.0.1:7860'
+
+$env:COMFYUI_LAUNCH_COMMAND = '"C:\AI\ComfyUI\.venv\Scripts\python.exe" "C:\AI\ComfyUI\main.py" --listen 127.0.0.1 --port 8188'
+$env:COMFYUI_WORKDIR = 'C:\AI\ComfyUI'
+$env:COMFYUI_URL = 'http://127.0.0.1:8188'
+```
+
+The launch command is optional for each engine. If the service is already running manually, LocalAIStudio will connect to it but will not terminate it later. For automatic memory cleanup, configure the launch command so LocalAIStudio owns the process. The app intentionally never kills an arbitrary process by port or process name.
+
+### Lifecycle API
+
+- `GET /api/v1/engines/manager` — current engine, reachability, process ownership, and launch configuration.
+- `POST /api/v1/engines/activate/framepack-service` — start/connect FramePack, releasing a different previously managed engine after the active queue job finishes.
+- `POST /api/v1/engines/activate/comfyui-service` — start/connect ComfyUI with the same safe handoff behavior.
+- `POST /api/v1/engines/release` — release the active engine if LocalAIStudio owns its process.
+
+Only FramePack and ComfyUI are managed as separate processes. Because Text-to-Video and Video-to-Video share ComfyUI, changing between those two tabs stops and relaunches the same ComfyUI process to unload the previous workflow runtime. Actual VRAM release depends on the engine exiting cleanly and its model/runtime implementation.
