@@ -173,3 +173,11 @@ The FramePack connector now handles nested Gradio Video/File return values, incl
 - Locally persisted Projects records (create/list/delete) in `outputs/projects.json`. Projects are organizational records and do not yet attach generations to projects.
 - Settings & Hardware page with live NVIDIA telemetry polling (GPU utilization, VRAM, temperature, CUDA visibility).
 - Existing generation workflow and Model Manager retained. Text-to-Video, Video-to-Video and Upscaling remain placeholders pending model pipeline integration. Resolution/aspect-ratio controls are not yet wired to FramePack.
+
+
+## v0.4.8 — Project save and resume workflow
+- Generate now includes a project selector and **Save to project** action.
+- Saves the current workflow, prompts, duration, aspect ratio, and resolution into the selected local project.
+- Selecting **Open project** on a project card returns to Generate and restores the saved settings.
+- Source image files are not embedded in project settings; select the source image again when resuming unless it is already available in the current session.
+- Existing project records remain compatible; projects without saved settings continue to open with the current Generate defaults.

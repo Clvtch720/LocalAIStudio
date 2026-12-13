@@ -25,7 +25,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "tauri://localhost", "http://tauri.localhost"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
@@ -247,6 +247,24 @@ def create_project(request: ProjectRequest):
     items.insert(0, item)
     temp = PROJECTS_FILE.with_suffix(".json.tmp"); temp.write_text(json.dumps(items, indent=2), encoding="utf-8"); temp.replace(PROJECTS_FILE)
     return item
+
+class ProjectUpdateRequest(BaseModel):
+    settings: dict | None = None
+
+@app.patch("/api/v1/projects/{project_id}")
+def update_project(project_id: str, request: ProjectUpdateRequest):
+    try: items = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) if PROJECTS_FILE.exists() else []
+    except (json.JSONDecodeError, OSError): items = []
+    project = next((item for item in items if item.get("id") == project_id), None)
+    if not project: raise HTTPException(status_code=404, detail="Project not found.")
+    if request.settings is not None:
+        # Store only JSON-compatible generation settings; uploaded files remain in the local generation history.
+        project["settings"] = request.settings
+        project["updated_at"] = datetime.now(timezone.utc).isoformat()
+    temp = PROJECTS_FILE.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    temp.replace(PROJECTS_FILE)
+    return project
 
 @app.delete("/api/v1/projects/{project_id}")
 def delete_project(project_id: str):
