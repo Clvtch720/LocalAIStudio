@@ -6,6 +6,8 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
 
 from gradio_client import Client, handle_file
 
@@ -31,6 +33,72 @@ def framepack_status() -> dict[str, Any]:
         return {"available": False, "url": FRAMEPACK_URL, "message": str(exc)}
 
 
+def _walk_video_result(value: Any, seen: set[int] | None = None) -> tuple[str | None, str | None]:
+    """Find a local path or Gradio file URL in nested Gradio return data."""
+    if seen is None:
+        seen = set()
+    marker = id(value)
+    if marker in seen:
+        return None, None
+    seen.add(marker)
+
+    if isinstance(value, (str, os.PathLike)):
+        text = os.fspath(value)
+        if text.startswith(("http://", "https://", "/gradio_api/", "/file=")):
+            return None, text
+        return text, None
+
+    if isinstance(value, dict):
+        # Preserve both fields: a server-side path may not be visible to the
+        # backend process, while the accompanying URL can still be fetched.
+        path_value = value.get("path") or value.get("name")
+        url_value = value.get("url")
+        local_path = _walk_video_result(path_value, seen)[0] if path_value else None
+        remote_url = _walk_video_result(url_value, seen)[1] if url_value else None
+        for key in ("video", "data", "value", "output", "files"):
+            if key in value:
+                nested_path, nested_url = _walk_video_result(value[key], seen)
+                local_path = local_path or nested_path
+                remote_url = remote_url or nested_url
+                if local_path and remote_url:
+                    break
+        return local_path, remote_url
+
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            local, remote = _walk_video_result(item, seen)
+            if local or remote:
+                return local, remote
+        return None, None
+
+    # Newer gradio_client releases may expose FileData-like objects.
+    for attr in ("path", "url", "video", "data"):
+        try:
+            child = getattr(value, attr, None)
+        except Exception:
+            child = None
+        if child:
+            local, remote = _walk_video_result(child, seen)
+            if local or remote:
+                return local, remote
+    return None, None
+
+
+def _download_gradio_file(file_url: str, destination: Path) -> None:
+    """Download a Gradio file URL, constrained to the configured FramePack host."""
+    base = urlsplit(FRAMEPACK_URL)
+    resolved = urljoin(FRAMEPACK_URL + "/", file_url)
+    target = urlsplit(resolved)
+    if target.scheme not in ("http", "https") or target.netloc != base.netloc:
+        raise RuntimeError("FramePack returned a file URL outside the configured local server.")
+    request = Request(resolved, headers={"Accept": "video/mp4, application/octet-stream"})
+    with urlopen(request, timeout=120) as response, destination.open("wb") as output:
+        shutil.copyfileobj(response, output)
+    if not destination.is_file() or destination.stat().st_size == 0:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("FramePack's returned file URL produced an empty download.")
+
+
 def generate_video(
     image_path: str,
     prompt: str,
@@ -51,35 +119,48 @@ def generate_video(
     if "/process" not in (api or {}).get("named_endpoints", {}):
         raise RuntimeError("FramePack /process endpoint is unavailable. Check the FramePack API server.")
 
-    # The Gradio schema advertises several numeric controls as floats, but
-    # FramePack uses latent_window_size/steps as integer dimensions/counts.
-    # Passing 9.0 for latent_window_size reaches torch.split() as a float and
-    # crashes inference before an MP4 can be written.
+    # Match integer controls to FramePack's expected integer types.
     seed = int(seed)
     latent_window_size = int(latent_window_size)
     steps = int(steps)
     mp4_crf = int(mp4_crf)
 
-    # Argument order follows the live /process schema supplied by the user.
     result = client.predict(
         handle_file(image_path), prompt, negative_prompt, seed, float(duration_seconds),
         latent_window_size, steps, float(cfg), float(gs), float(rs),
         float(gpu_memory_preservation), bool(use_teacache), mp4_crf,
         api_name="/process",
     )
-    video_data = None
-    if isinstance(result, (list, tuple)):
-        video_data = result[0] if result else None
-    elif isinstance(result, dict):
-        video_data = result
-    if isinstance(video_data, dict) and isinstance(video_data.get("video"), dict):
-        video_data = video_data["video"]
-    source = video_data.get("path") if isinstance(video_data, dict) else video_data if isinstance(video_data, str) else None
-    if not source or not Path(source).is_file():
-        raise RuntimeError(f"FramePack completed but returned no accessible video file: {video_data!r}")
 
+    source_path, source_url = _walk_video_result(result)
     target = OUTPUT_DIR / f"framepack-{uuid.uuid4().hex[:12]}.mp4"
-    shutil.copy2(source, target)
+    staging = OUTPUT_DIR / f".{target.stem}.part"
+
+    try:
+        if source_path and Path(source_path).is_file():
+            shutil.copy2(source_path, staging)
+        elif source_url:
+            _download_gradio_file(source_url, staging)
+        elif source_path:
+            # Some Gradio versions return a server-side path that is not
+            # directly visible to the client process. Try the Gradio file
+            # route for that path before declaring the output unavailable.
+            from urllib.parse import quote
+            encoded = quote(source_path.replace("\\", "/"), safe="/:")
+            _download_gradio_file(f"/gradio_api/file={encoded}", staging)
+        else:
+            raise RuntimeError(
+                "FramePack returned successfully, but its response contained no recognizable video path or URL. "
+                f"Returned type: {type(result).__name__}; response: {result!r}"
+            )
+
+        if not staging.is_file() or staging.stat().st_size == 0:
+            raise RuntimeError("The returned FramePack video is empty.")
+        staging.replace(target)
+    except Exception:
+        staging.unlink(missing_ok=True)
+        raise
+
     return {
         "success": True,
         "video": f"/api/v1/outputs/{target.name}",

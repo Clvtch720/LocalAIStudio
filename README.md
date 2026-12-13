@@ -135,3 +135,8 @@ The backend now includes a Gradio client adapter for the FramePack API contract 
 ### Important
 
 The API schema confirms the endpoint and parameter contract, but an actual generation still needs to be tested against your installed FramePack build and its local model/runtime setup. No model weights are included in this ZIP.
+
+
+## v0.4.3 Gradio output handoff fix
+
+The FramePack connector now handles nested Gradio Video/File return values, including local paths, FileData-like objects, and same-server Gradio file URLs. It stages the MP4 in the LocalAIStudio output directory, verifies that it is non-empty, then atomically moves it into place. The API response is returned only after the output has been saved successfully.
