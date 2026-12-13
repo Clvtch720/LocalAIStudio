@@ -13,6 +13,7 @@ import uuid
 from starlette.concurrency import run_in_threadpool
 from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
 from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video, generate_text_to_video as generate_comfyui_text_video, generate_video_to_video as generate_comfyui_video_to_video
+from app.services.engine_manager import activate_engine, release_engine, engine_manager_status, shutdown_managed_engines
 from app.api.models import router as models_router
 
 app = FastAPI(title="Local AI Studio API", version="0.1.0")
@@ -336,6 +337,30 @@ def framepack_connection_status():
 @app.get("/api/v1/comfyui/status")
 def comfyui_connection_status():
     return comfyui_status()
+
+@app.get("/api/v1/engines/manager")
+def get_engine_manager_status():
+    return engine_manager_status()
+
+@app.post("/api/v1/engines/activate/{engine_id}")
+async def activate_inference_engine(engine_id: str, workflow_id: str = "image_to_video"):
+    if engine_id not in {"framepack-service", "comfyui-service"}:
+        raise HTTPException(status_code=404, detail="Unknown inference engine.")
+    # Wait for the current inference to finish before unloading its engine.
+    async with _QUEUE_LOCK:
+        result = await run_in_threadpool(activate_engine, engine_id, workflow_id)
+    if not result.get("started"):
+        raise HTTPException(status_code=503, detail=result.get("message", "Could not start inference engine."))
+    return result
+
+@app.post("/api/v1/engines/release")
+async def release_inference_engine():
+    async with _QUEUE_LOCK:
+        return await run_in_threadpool(release_engine)
+
+@app.on_event("shutdown")
+def stop_managed_inference_engines():
+    shutdown_managed_engines()
 
 @app.get("/api/v1/capabilities")
 def capabilities():
