@@ -348,3 +348,48 @@ This release aligns the Generate workspace with the product direction: a beginne
 | Video Upscaling | Coming soon | No upscaling pipeline connected |
 
 This is a workflow-foundation release, not a claim that all four inference pipelines are complete. Reference images remain visible in the Image-to-Video UI, but the existing FramePack `/process` contract consumes only its starting image; additional references are not yet passed into inference. Resolution and aspect-ratio settings are also still preferences until a selected model/workflow explicitly maps them.
+
+
+## v0.6.1 — Text-to-Video workflow (ComfyUI)
+
+LocalAIStudio now supports a real prompt-only Text-to-Video queue path through a dedicated ComfyUI API-format workflow. This is separate from the existing Image-to-Video graph: no placeholder image is uploaded, and the backend rejects the request unless the text workflow is configured and its prompt mapping is valid. The generated video is saved into the normal local output/history library without a fake starting-image thumbnail.
+
+### Configure the Text-to-Video workflow
+
+1. Install and run ComfyUI, including the text-to-video model and any required custom nodes.
+2. Build or import a ComfyUI graph that starts from text prompts (no `Load Image` input) and ends with a supported video output node.
+3. Export it using **Save (API Format)**.
+4. Set the following backend environment variables, using node IDs and input keys from your exported graph:
+
+```env
+COMFYUI_URL=http://127.0.0.1:8188
+COMFYUI_TEXT_WORKFLOW_FILE=C:/AI/ComfyUI/workflows/text_to_video_api.json
+COMFYUI_TEXT_PROMPT_NODE_ID=6
+COMFYUI_TEXT_PROMPT_INPUT=text
+COMFYUI_TEXT_NEGATIVE_NODE_ID=7
+COMFYUI_TEXT_NEGATIVE_INPUT=text
+COMFYUI_TEXT_SEED_NODE_ID=3
+COMFYUI_TEXT_SEED_INPUT=seed
+COMFYUI_TEXT_DURATION_NODE_ID=12
+COMFYUI_TEXT_DURATION_INPUT=length
+COMFYUI_TEXT_STEPS_NODE_ID=3
+COMFYUI_TEXT_STEPS_INPUT=steps
+COMFYUI_TEXT_CFG_NODE_ID=3
+COMFYUI_TEXT_CFG_INPUT=cfg
+COMFYUI_TEXT_ASPECT_NODE_ID=12
+COMFYUI_TEXT_ASPECT_INPUT=aspect_ratio
+COMFYUI_TEXT_RESOLUTION_NODE_ID=12
+COMFYUI_TEXT_RESOLUTION_INPUT=resolution
+```
+
+Only the workflow file and positive-prompt node mapping are required. Negative prompt, seed, duration, steps, CFG, aspect ratio, and resolution mappings are optional; omit a mapping if the workflow does not expose that input. The example node IDs and input names above are placeholders and must be replaced with values from your graph. A setting is passed only when its mapping is configured. If aspect ratio or resolution is not mapped, the ComfyUI graph controls that output property.
+
+The backend checks the text workflow independently from the Image-to-Video workflow at `GET /api/v1/comfyui/status` and `GET /api/v1/capabilities`. In Generate, select **Text to Video**, enter positive and negative prompts, choose output settings, and submit. The existing queue serializes the run with other local jobs.
+
+### Scope and limitations
+
+- Text-to-Video is supported only through a separately configured ComfyUI graph. No model weights or custom nodes are bundled.
+- The exact model, duration limits, supported aspect ratios, resolution choices, and VRAM requirements depend on the graph and installed model. UI values are passed only through explicit node mappings; they are not proof that the model supports every value.
+- Actual GPU inference must be tested on the target machine after installing the chosen model and custom nodes.
+- Video-to-Video and Video Upscaling remain unavailable until dedicated input/output adapters are implemented.
+- Image-to-Video remains available through FramePack and the existing ComfyUI image workflow.

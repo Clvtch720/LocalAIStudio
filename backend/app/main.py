@@ -12,7 +12,7 @@ import tempfile
 import uuid
 from starlette.concurrency import run_in_threadpool
 from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
-from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video
+from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video, generate_text_to_video as generate_comfyui_text_video
 from app.api.models import router as models_router
 
 app = FastAPI(title="Local AI Studio API", version="0.1.0")
@@ -171,7 +171,7 @@ def _cleanup_old_queue_sources():
         if age >= cutoff:
             continue
         try:
-            Path(job.get("image_path", "")).unlink(missing_ok=True)
+            Path(job.get("image_path") or "").unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
         job["source_cleaned"] = True
@@ -198,23 +198,31 @@ async def _run_queued_job(job_id: str):
             return
         if _queue_paused():
             return
-        image_path = Path(job.get("image_path") or "")
-        if not image_path.is_file():
+        args = job.get("settings", {})
+        mode = args.get("mode", "image_to_video")
+        image_value = job.get("image_path")
+        image_path = Path(image_value) if image_value else None
+        if mode == "image_to_video" and (image_path is None or not image_path.is_file()):
             message = "The queued starting image is missing or has expired. Upload the image again and submit a new job."
             _patch_job(job_id, status="failed", stage="failed", progress=0, error=message, error_type="MissingSourceImage", finished_at=datetime.now(timezone.utc).isoformat())
             return
         _patch_job(job_id, status="running", stage="preparing", progress=5, started_at=datetime.now(timezone.utc).isoformat(), error=None, error_type=None)
-        args = job.get("settings", {})
         try:
             _patch_job(job_id, stage="inference", progress=None)
             engine_id = args.get("engine_id", "framepack-service")
-            if engine_id == "comfyui-service":
+            if engine_id == "comfyui-service" and mode == "text_to_video":
+                result = await run_in_threadpool(
+                    generate_comfyui_text_video, args.get("prompt", ""), args.get("negative_prompt", ""),
+                    args.get("seed", 31337), args.get("duration_seconds", 5), args.get("steps", 25), args.get("cfg", 1.0),
+                    args.get("aspect_ratio", "16:9"), args.get("resolution", "480p"),
+                )
+            elif engine_id == "comfyui-service" and mode == "image_to_video":
                 result = await run_in_threadpool(
                     generate_comfyui_video, str(image_path), args.get("prompt", ""),
                     args.get("negative_prompt", ""), args.get("seed", 31337),
                     args.get("duration_seconds", 5), args.get("steps", 25), args.get("cfg", 1.0),
                 )
-            elif engine_id == "framepack-service":
+            elif engine_id == "framepack-service" and mode == "image_to_video":
                 result = await run_in_threadpool(
                     generate_video, str(image_path), args.get("prompt", ""), args.get("negative_prompt", ""),
                     args.get("seed", 31337), args.get("duration_seconds", 5), args.get("latent_window_size", 9),
@@ -225,12 +233,16 @@ async def _run_queued_job(job_id: str):
                 raise RuntimeError(f"Unknown generation engine: {engine_id}")
             _patch_job(job_id, stage="saving_output", progress=90)
             generation_id = uuid.uuid4().hex[:12]
-            suffix = image_path.suffix.lower() if image_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else ".png"
-            saved_image = OUTPUT_DIR / f"start-{generation_id}{suffix}"
-            shutil.copy2(image_path, saved_image)
-            result["start_image"] = f"/api/v1/outputs/images/{saved_image.name}"
+            saved_image = None
+            if image_path is not None and image_path.is_file():
+                suffix = image_path.suffix.lower() if image_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else ".png"
+                saved_image = OUTPUT_DIR / f"start-{generation_id}{suffix}"
+                shutil.copy2(image_path, saved_image)
+                result["start_image"] = f"/api/v1/outputs/images/{saved_image.name}"
+            else:
+                result["start_image"] = None
             result["file_path"] = str((OUTPUT_DIR / result["filename"]).resolve())
-            entry = {"id": generation_id, "created_at": datetime.now(timezone.utc).isoformat(), "filename": result["filename"], "video": result["video"], "file_path": result["file_path"], "start_image": result["start_image"], "start_image_path": str(saved_image.resolve()), "prompt": args.get("prompt", ""), "duration_seconds": args.get("duration_seconds", 5), "folder": "General"}
+            entry = {"id": generation_id, "created_at": datetime.now(timezone.utc).isoformat(), "filename": result["filename"], "video": result["video"], "file_path": result["file_path"], "start_image": result["start_image"], "start_image_path": str(saved_image.resolve()) if saved_image else None, "prompt": args.get("prompt", ""), "duration_seconds": args.get("duration_seconds", 5), "mode": mode, "folder": "General"}
             history = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
             if not isinstance(history, list): history = []
             history.insert(0, entry)
@@ -308,6 +320,7 @@ def capabilities():
     comfyui = comfyui_status()
     framepack_ready = bool(framepack.get("available"))
     comfyui_ready = bool(comfyui.get("configured"))
+    comfyui_text_ready = bool(comfyui.get("text_to_video_configured"))
     image_ready = framepack_ready or comfyui_ready
     image_engines = []
     if framepack_ready:
@@ -319,8 +332,8 @@ def capabilities():
             {"mode": "image_to_video", "label": "Image to Video", "available": image_ready,
              "engines": image_engines,
              "note": ("Ready through " + " and ".join("FramePack" if item == "framepack-service" else "ComfyUI" for item in image_engines) + ".") if image_ready else "Unavailable: neither FramePack nor a configured ComfyUI workflow is reachable."},
-            {"mode": "text_to_video", "label": "Text to Video", "available": False, "engines": [],
-             "note": "The current installed adapters require an input image. A native text-to-video model/workflow is not connected yet."},
+            {"mode": "text_to_video", "label": "Text to Video", "available": comfyui_text_ready, "engines": ["comfyui-service"] if comfyui_text_ready else [],
+             "note": "Ready through the configured ComfyUI text-to-video workflow." if comfyui_text_ready else (comfyui.get("text_workflow_error") or "Configure a dedicated ComfyUI API-format text-to-video workflow to enable this mode.")},
             {"mode": "video_to_video", "label": "Video to Video", "available": False, "engines": [],
              "note": "Video input transformation is not connected yet. The next adapter must accept a source video and preserve its motion or structure."},
             {"mode": "upscaling", "label": "Video Upscaling", "available": False, "engines": [],
@@ -329,8 +342,9 @@ def capabilities():
         "engines": [
             {"id": "framepack-service", "name": "FramePack", "available": framepack_ready,
              "supported_modes": ["image_to_video"] if framepack_ready else [], "message": framepack.get("message", "")},
-            {"id": "comfyui-service", "name": "ComfyUI", "available": comfyui_ready,
-             "supported_modes": ["image_to_video"] if comfyui_ready else [], "message": comfyui.get("message", "")},
+            {"id": "comfyui-service", "name": "ComfyUI", "available": comfyui_ready or comfyui_text_ready,
+             "configured": comfyui_ready, "text_to_video_configured": comfyui_text_ready,
+             "supported_modes": (["image_to_video"] if comfyui_ready else []) + (["text_to_video"] if comfyui_text_ready else []), "message": comfyui.get("message", "")},
         ],
         "product_direction": "Beginner-friendly local video creation with Image to Video, Text to Video, Video to Video, and Video Upscaling.",
     }
@@ -409,34 +423,55 @@ async def create_generation(
 
 @app.post("/api/v1/generations/queue")
 async def enqueue_generation(
-    background_tasks: BackgroundTasks, image: UploadFile = File(...), prompt: str = Form(...),
+    background_tasks: BackgroundTasks, image: UploadFile | None = File(None), prompt: str = Form(...),
     mode: str = Form("image_to_video"), negative_prompt: str = Form(""), seed: int = Form(31337), duration_seconds: float = Form(5),
     latent_window_size: int = Form(9), steps: int = Form(25), cfg: float = Form(1.0),
+    aspect_ratio: str = Form("16:9"), resolution: str = Form("480p"),
     gs: float = Form(10.0), rs: float = Form(0.0), gpu_memory_preservation: float = Form(6),
     use_teacache: bool = Form(True), mp4_crf: int = Form(16), engine_id: str = Form("framepack-service"), model_library_preference_id: str = Form(""),
 ):
-    if mode != "image_to_video":
+    if mode not in {"image_to_video", "text_to_video"}:
         raise HTTPException(status_code=400, detail=f"The {mode.replace('_', ' ')} workflow is not connected yet. Check GET /api/v1/capabilities for currently available workflows.")
-    if engine_id not in {"framepack-service", "comfyui-service"}:
+    if mode == "text_to_video" and engine_id != "comfyui-service":
+        raise HTTPException(status_code=400, detail="Text to Video currently requires the ComfyUI text-to-video workflow.")
+    if mode == "image_to_video" and engine_id not in {"framepack-service", "comfyui-service"}:
         raise HTTPException(status_code=400, detail="Unknown inference engine. Choose FramePack or ComfyUI.")
     if engine_id == "comfyui-service":
         status = comfyui_status()
-        if not status.get("configured"):
-            raise HTTPException(status_code=400, detail=status.get("workflow_error") or status.get("message") or "ComfyUI workflow is not configured.")
-    if not prompt.strip(): raise HTTPException(status_code=400, detail="A positive prompt is required.")
-    if not image.content_type or not image.content_type.startswith("image/"): raise HTTPException(status_code=400, detail="Please upload a valid image file.")
-    if not 1 <= duration_seconds <= 120 or not 1 <= latent_window_size <= 33 or not 1 <= steps <= 100: raise HTTPException(status_code=400, detail="One or more FramePack settings are outside the supported range.")
-    suffix = Path(image.filename or "input.png").suffix.lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}: raise HTTPException(status_code=400, detail="Supported image formats: PNG, JPG, JPEG, WEBP.")
+        configured = status.get("text_to_video_configured") if mode == "text_to_video" else status.get("configured")
+        if not configured:
+            detail = status.get("text_workflow_error") if mode == "text_to_video" else status.get("workflow_error")
+            raise HTTPException(status_code=400, detail=detail or status.get("message") or "ComfyUI workflow is not configured.")
+    if not prompt.strip():
+        raise HTTPException(status_code=400, detail="A positive prompt is required.")
+    if mode == "image_to_video":
+        if image is None or not image.content_type or not image.content_type.startswith("image/"):
+            raise HTTPException(status_code=400, detail="Please upload a valid starting image file.")
+        suffix = Path(image.filename or "input.png").suffix.lower()
+        if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+            raise HTTPException(status_code=400, detail="Supported image formats: PNG, JPG, JPEG, WEBP.")
+    else:
+        suffix = ""
+        image = None
+    if not 1 <= duration_seconds <= 120 or not 1 <= latent_window_size <= 33 or not 1 <= steps <= 100:
+        raise HTTPException(status_code=400, detail="One or more generation settings are outside the supported range.")
+    if aspect_ratio not in {"16:9", "9:16", "1:1"} or resolution not in {"480p", "720p", "1080p"}:
+        raise HTTPException(status_code=400, detail="Choose a supported aspect ratio and resolution.")
     job_id = uuid.uuid4().hex[:12]
-    saved_input = JOB_UPLOAD_DIR / f"{job_id}{suffix}"
-    with saved_input.open("wb") as output: shutil.copyfileobj(image.file, output)
-    settings = {"mode": mode, "prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None}
+    saved_input = None
+    image_name = None
+    if image is not None:
+        saved_input = JOB_UPLOAD_DIR / f"{job_id}{suffix}"
+        with saved_input.open("wb") as output:
+            shutil.copyfileobj(image.file, output)
+        image_name = image.filename or saved_input.name
+    settings = {"mode": mode, "prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "aspect_ratio": aspect_ratio, "resolution": resolution, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None}
     now = datetime.now(timezone.utc).isoformat()
     _cleanup_old_queue_sources()
     jobs = _read_jobs()
-    job = {"id": job_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "settings": settings, "image_path": str(saved_input), "image_name": image.filename or saved_input.name}
-    jobs.append(job); _write_jobs(jobs)
+    job = {"id": job_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "settings": settings, "image_path": str(saved_input) if saved_input else None, "image_name": image_name}
+    jobs.append(job)
+    _write_jobs(jobs)
     background_tasks.add_task(_run_queued_job, job_id)
     return {"job": job, "message": "Generation added to the local queue."}
 
@@ -464,7 +499,7 @@ def cancel_queued_generation(job_id: str):
     if not job: raise HTTPException(status_code=404, detail="Queue job not found.")
     if job.get("status") != "queued": raise HTTPException(status_code=409, detail="Only jobs that have not started can be cancelled.")
     _patch_job(job_id, status="cancelled", finished_at=datetime.now(timezone.utc).isoformat())
-    try: Path(job.get("image_path", "")).unlink(missing_ok=True)
+    try: Path(job.get("image_path") or "").unlink(missing_ok=True)
     except OSError: pass
     return {"status": "cancelled", "id": job_id}
 
@@ -473,8 +508,10 @@ def retry_queued_generation(job_id: str, background_tasks: BackgroundTasks):
     job = next((item for item in _read_jobs() if item.get("id") == job_id), None)
     if not job: raise HTTPException(status_code=404, detail="Queue job not found.")
     if job.get("status") != "failed": raise HTTPException(status_code=409, detail="Only failed jobs can be retried.")
-    image_path = Path(job.get("image_path") or "")
-    if not image_path.is_file(): raise HTTPException(status_code=410, detail="Original queued image is no longer available. Upload it again and submit a new job.")
+    image_value = job.get("image_path")
+    image_path = Path(image_value) if image_value else None
+    if job.get("settings", {}).get("mode") == "image_to_video" and (image_path is None or not image_path.is_file()):
+        raise HTTPException(status_code=410, detail="Original queued image is no longer available. Upload it again and submit a new job.")
     new_id = uuid.uuid4().hex[:12]
     now = datetime.now(timezone.utc).isoformat()
     retry = {**job, "id": new_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "started_at": None, "finished_at": None, "error": None, "error_type": None, "failure_hint": None, "result": None, "source_cleaned": False, "retry_of": job_id}
@@ -498,7 +535,7 @@ def generation_history():
             enriched.setdefault("folder", "General")
             enriched["file_size_bytes"] = video_path.stat().st_size
             enriched["extension"] = video_path.suffix.lower()
-            image_name = Path(enriched.get("start_image_path", "")).name
+            image_name = Path(enriched.get("start_image_path") or "").name
             image_path = OUTPUT_DIR / image_name if image_name.startswith("start-") else None
             enriched["start_image_size_bytes"] = image_path.stat().st_size if image_path and image_path.is_file() else None
             valid.append(enriched)
@@ -826,7 +863,7 @@ def bulk_delete_generations(payload: dict):
         filename = record.get("filename", "")
         if Path(filename).name == filename and filename.endswith(".mp4"):
             (OUTPUT_DIR / filename).unlink(missing_ok=True)
-        image_name = Path(record.get("start_image_path", "")).name
+        image_name = Path(record.get("start_image_path") or "").name
         if image_name.startswith("start-"):
             (OUTPUT_DIR / image_name).unlink(missing_ok=True)
     HISTORY_FILE.write_text(json.dumps([record for record in records if record.get("id") not in requested], indent=2), encoding="utf-8")
@@ -841,7 +878,7 @@ def delete_generation(generation_id: str):
     if not target: raise HTTPException(status_code=404, detail="Generation not found.")
     filename = target.get("filename", "")
     if Path(filename).name == filename and filename.endswith(".mp4"): (OUTPUT_DIR / filename).unlink(missing_ok=True)
-    image_name = Path(target.get("start_image_path", "")).name
+    image_name = Path(target.get("start_image_path") or "").name
     if image_name.startswith("start-"): (OUTPUT_DIR / image_name).unlink(missing_ok=True)
     HISTORY_FILE.write_text(json.dumps([r for r in records if r.get("id") != generation_id], indent=2), encoding="utf-8")
     return {"deleted": True}

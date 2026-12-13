@@ -27,10 +27,11 @@ def runtime_status():
     active = next((item for item in installed_models if item["model_id"] == active_id), None)
     report = compatibility_report()
     framepack_profile = next((item for item in report.get("models", []) if item.get("model_id") == "framepack-candidate"), None)
+    comfy = comfyui_status()
     return {
         "generation_engines": [
             {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "configured": True, "supported_modes": ["image_to_video"], "endpoint": "configured FramePack /process connector"},
-            {"id": "comfyui-service", "name": "ComfyUI workflow", "adapter_available": True, **comfyui_status(), "supported_modes": ["image_to_video"]},
+            {"id": "comfyui-service", "name": "ComfyUI workflow", "adapter_available": True, **comfy, "supported_modes": (["image_to_video"] if comfy.get("configured") else []) + (["text_to_video"] if comfy.get("text_to_video_configured") else [])},
         ],
         "generation_engine": {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "supported_modes": ["image_to_video"]},
         "active_library_model": active,
@@ -44,18 +45,25 @@ def runtime_status():
 def validate_generation(request: RuntimeValidationRequest):
     comfy = comfyui_status()
     supported_engines = {"framepack-service": ["image_to_video"]}
+    comfy_modes = []
     if comfy.get("configured"):
-        supported_engines["comfyui-service"] = ["image_to_video"]
+        comfy_modes.append("image_to_video")
+    if comfy.get("text_to_video_configured"):
+        comfy_modes.append("text_to_video")
+    if comfy_modes:
+        supported_engines["comfyui-service"] = comfy_modes
     supported_modes = supported_engines.get(request.engine_id)
     if supported_modes is None:
-        reason = "ComfyUI is not configured. Set its URL, API workflow file, and prompt/image node mappings." if request.engine_id == "comfyui-service" else "No inference adapter is integrated for this engine."
+        reason = "ComfyUI is not configured for this mode. Set the relevant API workflow file and prompt node mappings." if request.engine_id == "comfyui-service" else "No inference adapter is integrated for this engine."
         return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": [reason], "warnings": []}
     if request.mode not in supported_modes:
         return {"can_generate": False, "engine_id": request.engine_id, "mode": request.mode, "errors": [f"{request.mode} is not supported by {request.engine_id}."], "warnings": []}
     report = compatibility_report()
     profile = next((item for item in report.get("models", []) if item.get("model_id") == "framepack-candidate"), None)
     warnings = []
-    if not report.get("gpu", {}).get("available"):
+    if request.engine_id == "comfyui-service":
+        warnings.append("VRAM and supported output settings depend on the selected ComfyUI workflow and model; inspect that graph's requirements before running large jobs.")
+    elif not report.get("gpu", {}).get("available"):
         warnings.append("GPU telemetry is unavailable; hardware fit cannot be checked.")
     elif profile and profile.get("status") in {"limited", "incompatible", "unknown"}:
         warnings.append(profile.get("reason", "Hardware compatibility needs review."))
