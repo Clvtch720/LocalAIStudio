@@ -21,7 +21,12 @@ const modes: { name: Mode; icon: typeof Video; description: string }[] = [
 
 function App() {
   const [mode, setMode] = useState<Mode>('Image to Video');
-  const [activePage, setActivePage] = useState<'generate' | 'models'>('generate');
+  const [activePage, setActivePage] = useState<'generate' | 'models' | 'history' | 'projects' | 'settings'>('generate');
+  const [projects, setProjects] = useState<any[]>([]);
+  const [projectName, setProjectName] = useState('');
+  const [projectDescription, setProjectDescription] = useState('');
+  const [gpuInfo, setGpuInfo] = useState<any>(null);
+  const [systemError, setSystemError] = useState('');
   const [prompt, setPrompt] = useState('A cinematic shot, gentle camera movement, natural light, realistic details.');
   const [negative, setNegative] = useState('Flicker, heavy blur, warped geometry, unwanted artifacts.');
   const [file, setFile] = useState<File | null>(null);
@@ -58,8 +63,16 @@ function App() {
     fetch('http://127.0.0.1:8765/health').then(r => r.ok ? r.json() : Promise.reject())
       .then(() => setApiStatus('online')).catch(() => setApiStatus('offline'));
     fetch('http://127.0.0.1:8765/api/v1/framepack/status').then(r => r.json()).then(data => setFramepackStatus(data.available ? 'online' : 'offline')).catch(() => setFramepackStatus('offline'));
-    loadCreations();
+    loadCreations(); loadProjects(); loadGpu();
+    const timer = window.setInterval(loadGpu, 3000);
+    return () => window.clearInterval(timer);
   }, []);
+
+  async function loadProjects() { try { const r=await fetch('http://127.0.0.1:8765/api/v1/projects'); if(r.ok){const d=await r.json();setProjects(d.items||[]);} } catch {} }
+  async function loadGpu() { try { const r=await fetch('http://127.0.0.1:8765/gpu'); if(r.ok)setGpuInfo(await r.json()); } catch { setGpuInfo(null); } }
+  async function createProject() { if(!projectName.trim()){setSystemError('Enter a project name.');return;} try { const r=await fetch('http://127.0.0.1:8765/api/v1/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:projectName,description:projectDescription})}); const d=await r.json();if(!r.ok)throw new Error(d.detail||'Could not create project.');setProjectName('');setProjectDescription('');setSystemError('');await loadProjects();}catch(e){setSystemError(e instanceof Error?e.message:'Could not create project.');} }
+  async function removeProject(id:string) { if(!window.confirm('Delete this project? Generated videos will not be deleted.'))return; await fetch(`http://127.0.0.1:8765/api/v1/projects/${id}`,{method:'DELETE'});await loadProjects(); }
+  async function removeCreation(id:string) { if(!window.confirm('Delete this video and its saved starting image? This cannot be undone.'))return; const r=await fetch(`http://127.0.0.1:8765/api/v1/generations/history/${id}`,{method:'DELETE'});if(r.ok){await loadCreations();setNotice('Creation deleted.');}else setNotice('Could not delete this creation.');}
 
   const accepts = mode === 'Video to Video' || mode === 'Upscaling' ? 'video/*' : 'image/*';
   const uploadLabel = useMemo(() => mode === 'Image to Video' ? 'Starting image' : mode === 'Video to Video' ? 'Source video' : mode === 'Upscaling' ? 'Video to enhance' : 'Optional reference image', [mode]);
@@ -108,11 +121,11 @@ function App() {
       <div className="brand"><div className="brand-mark"><Clapperboard size={21}/></div><div><b>LOCAL AI STUDIO</b><span>CREATIVE WORKSPACE</span></div></div>
       <div className="side-label">WORKSPACE</div>
       <button className={`nav-item ${activePage === 'generate' ? 'active' : ''}`} onClick={() => setActivePage('generate')}><LayoutDashboard size={17}/> Generate</button>
-      <button className="nav-item" onClick={() => setNotice('Projects view is planned for a later milestone.')}><FolderOpen size={17}/> Projects</button>
-      <button className="nav-item" onClick={() => setNotice('Generation history is planned for a later milestone.')}><Layers3 size={17}/> History</button>
+      <button className="nav-item" onClick={() => {setActivePage('projects');loadProjects();}}><FolderOpen size={17}/> Projects</button>
+      <button className="nav-item" onClick={() => {setActivePage('history');loadCreations();}}><Layers3 size={17}/> History</button>
       <div className="side-label models-label">SYSTEM</div>
       <button className={`nav-item ${activePage === 'models' ? 'active' : ''}`} onClick={() => setActivePage('models')}><Download size={17}/> Model manager</button>
-      <button className="nav-item" onClick={() => setNotice('Settings will include GPU and memory diagnostics.')}><Settings2 size={17}/> Settings</button>
+      <button className="nav-item" onClick={() => {setActivePage('settings');loadGpu();}}><Settings2 size={17}/> Settings</button>
       <div className="sidebar-bottom">
         <div className="gpu-card"><div className="gpu-title"><Cpu size={15}/> LOCAL HARDWARE <span className="live-dot"/></div><b>RTX 5060 · 8 GB</b><span>System memory · 32 GB</span><div className="gpu-meter"><i/></div><small>GPU telemetry integration pending</small></div>
         <div className="api-state"><span className={`status-dot ${apiStatus}`}/><span>LocalAIStudio {apiStatus === 'online' ? 'connected' : apiStatus === 'checking' ? 'checking…' : 'not connected'}</span></div><div className="api-state"><span className={`status-dot ${framepackStatus}`}/><span>FramePack {framepackStatus === 'online' ? 'connected' : framepackStatus === 'checking' ? 'checking…' : 'not detected'}</span></div>
@@ -120,8 +133,8 @@ function App() {
     </aside>
 
     <main className="main-area">
-      <header className={`topbar ${activePage === 'models' ? 'page-hidden' : ''}`}><div className="breadcrumb">Workspace <span>/</span> <b>Generate</b></div><div className="top-actions"><div className="local-pill"><span className="status-dot online"/> Runs locally</div><button className="icon-btn" title="Help"><CircleHelp size={18}/></button><div className="avatar">L</div></div></header>
-      <div className={`content ${activePage === 'models' ? 'page-hidden' : ''}`}>
+      <header className={`topbar ${activePage !== 'generate' ? 'page-hidden' : ''}`}><div className="breadcrumb">Workspace <span>/</span> <b>Generate</b></div><div className="top-actions"><div className="local-pill"><span className="status-dot online"/> Runs locally</div><button className="icon-btn" title="Help"><CircleHelp size={18}/></button><div className="avatar">L</div></div></header>
+      <div className={`content ${activePage !== 'generate' ? 'page-hidden' : ''}`}>
         <div className="page-heading"><div><div className="eyebrow">YOUR CREATIVE ENGINE</div><h1>What are we creating today?</h1><p>Choose a workflow, add your references, and shape the result.</p></div><button className="subtle-button" onClick={() => setAdvanced(!advanced)}><Gauge size={16}/> System status</button></div>
         <div className="mode-grid">{modes.map(m => { const Icon = m.icon; return <button key={m.name} className={`mode-card ${mode === m.name ? 'selected' : ''}`} onClick={() => selectMode(m.name)}><div className="mode-icon"><Icon size={19}/></div><div className="mode-copy"><b>{m.name}</b><span>{m.description}</span></div>{mode === m.name && <Check className="mode-check" size={16}/>}</button>; })}</div>
         <div className="workspace-grid">
@@ -161,6 +174,10 @@ function App() {
         <footer><span>LOCAL AI STUDIO <i>·</i> EARLY DEVELOPMENT BUILD</span><span>Private by design · Local-first</span></footer>
       </div>
     {activePage === 'models' && <ModelManager />}
+    {activePage === 'history' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">LIBRARY</span><h1>Generation history</h1><p>Your saved videos and source images.</p></div><button className="subtle-button" onClick={loadCreations}>Refresh</button></div>{creations.length ? <div className="creation-grid">{creations.map(item=><article className="creation-card" key={item.id}><div className="creation-media"><img className="creation-start-thumb" src={item.start_image} alt="Starting image"/><video controls playsInline src={item.video}/></div><div className="creation-card-info"><b>{item.filename}</b><a href={item.video} download={item.filename}><Download size={13}/> Download MP4</a><span className="creation-path">{item.file_path}</span><span className="creation-date">{new Date(item.created_at).toLocaleString()}</span><button className="danger-button" onClick={()=>removeCreation(item.id)}>Delete video</button></div></article>)}</div>:<div className="utility-empty">No saved generations yet.</div>}</section>}
+    {activePage === 'projects' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">WORKSPACE</span><h1>Projects</h1><p>Create and organize named project records locally.</p></div></div><div className="project-create"><h2>Create a project</h2><label>Project name<input value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder="e.g. Product launch film"/></label><label>Description <span className="muted-inline">Optional</span><textarea value={projectDescription} onChange={e=>setProjectDescription(e.target.value)} rows={3} placeholder="What are you creating?"/></label><button className="generate-btn" onClick={createProject}>Create project</button>{systemError&&<p className="utility-error">{systemError}</p>}</div><div className="project-list">{projects.length?projects.map(project=><article className="project-card" key={project.id}><div><h3>{project.name}</h3><p>{project.description||'No description'}</p><small>Created {new Date(project.created_at).toLocaleString()}</small></div><button className="danger-button" onClick={()=>removeProject(project.id)}>Delete</button></article>):<div className="utility-empty">No projects yet.</div>}</div></section>}
+    {activePage === 'settings' && <section className="utility-page"><div className="utility-head"><div><span className="eyebrow">SYSTEM</span><h1>Settings & hardware</h1><p>Live NVIDIA telemetry, refreshed every three seconds.</p></div><button className="subtle-button" onClick={loadGpu}>Refresh</button></div><div className="telemetry-grid">{gpuInfo?.available?<><div className="telemetry-card"><span>GPU</span><b>{gpuInfo.name}</b></div><div className="telemetry-card"><span>GPU utilization</span><b>{gpuInfo.gpu_utilization}%</b><div className="telemetry-track"><i style={{width:`${gpuInfo.gpu_utilization}%`}}/></div></div><div className="telemetry-card"><span>VRAM used</span><b>{(gpuInfo.used_vram_mb/1024).toFixed(1)} / {(gpuInfo.total_vram_mb/1024).toFixed(1)} GB</b><div className="telemetry-track"><i style={{width:`${Math.min(100,gpuInfo.used_vram_mb/gpuInfo.total_vram_mb*100)}%`}}/></div></div><div className="telemetry-card"><span>Free VRAM</span><b>{(gpuInfo.free_vram_mb/1024).toFixed(1)} GB</b></div><div className="telemetry-card"><span>Temperature</span><b>{gpuInfo.temperature_c} °C</b></div><div className="telemetry-card"><span>CUDA</span><b>{gpuInfo.cuda_available?`Available · ${gpuInfo.cuda||''}`:'Not detected by backend Python'}</b></div></>:<div className="utility-empty">NVIDIA telemetry unavailable. Check backend and nvidia-smi.</div>}</div><div className="settings-note"><b>Generation support</b><p>Image-to-Video is connected to FramePack. Text-to-Video, Video-to-Video and Upscaling still need compatible model pipelines. Resolution and aspect-ratio controls are not yet wired to FramePack.</p></div></section>}
+
     </main>
   </div>;
 }
