@@ -655,6 +655,30 @@ def delete_project(project_id: str):
     shutil.rmtree(PROJECT_ASSETS_DIR / project_id, ignore_errors=True)
     return {"deleted": True}
 
+@app.post("/api/v1/generations/history/bulk-delete")
+def bulk_delete_generations(payload: dict):
+    ids = payload.get("ids", []) if isinstance(payload, dict) else []
+    if not isinstance(ids, list) or not ids or len(ids) > 100 or not all(isinstance(value, str) and value for value in ids):
+        raise HTTPException(status_code=422, detail="Provide between 1 and 100 generation IDs.")
+    try:
+        records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
+    except (json.JSONDecodeError, OSError):
+        records = []
+    requested = set(ids)
+    targets = [record for record in records if record.get("id") in requested]
+    if not targets:
+        raise HTTPException(status_code=404, detail="No matching generations were found.")
+    for record in targets:
+        filename = record.get("filename", "")
+        if Path(filename).name == filename and filename.endswith(".mp4"):
+            (OUTPUT_DIR / filename).unlink(missing_ok=True)
+        image_name = Path(record.get("start_image_path", "")).name
+        if image_name.startswith("start-"):
+            (OUTPUT_DIR / image_name).unlink(missing_ok=True)
+    HISTORY_FILE.write_text(json.dumps([record for record in records if record.get("id") not in requested], indent=2), encoding="utf-8")
+    return {"deleted": len(targets), "requested": len(ids)}
+
+
 @app.delete("/api/v1/generations/history/{generation_id}")
 def delete_generation(generation_id: str):
     try: records = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
