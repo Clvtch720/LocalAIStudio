@@ -220,3 +220,5 @@
 .workflow-ready-note b{display:block;color:#b9efd6;font-size:11px}
 .workflow-ready-note p{margin:6px 0;color:#b3cbbf;font-size:10px;line-height:1.55}
 .workflow-ready-note small{display:block;color:#91aa9e;font-size:9px;line-height:1.55}
+
+.source-video-preview { display:block; width:100%; max-height:260px; margin-top:12px; border-radius:14px; background:#080b12; }

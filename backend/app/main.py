@@ -12,7 +12,7 @@ import tempfile
 import uuid
 from starlette.concurrency import run_in_threadpool
 from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
-from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video, generate_text_to_video as generate_comfyui_text_video
+from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video, generate_text_to_video as generate_comfyui_text_video, generate_video_to_video as generate_comfyui_video_to_video
 from app.api.models import router as models_router
 
 app = FastAPI(title="Local AI Studio API", version="0.1.0")
@@ -170,12 +170,17 @@ def _cleanup_old_queue_sources():
             continue
         if age >= cutoff:
             continue
-        try:
-            Path(job.get("image_path") or "").unlink(missing_ok=True)
-        except (OSError, ValueError):
-            pass
+        for source in [job.get("image_path"), job.get("video_path"), *(job.get("reference_paths") or [])]:
+            if not source:
+                continue
+            try:
+                Path(source).unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
         job["source_cleaned"] = True
         job["image_path"] = None
+        job["video_path"] = None
+        job["reference_paths"] = []
         job["updated_at"] = datetime.now(timezone.utc).isoformat()
         changed = True
     if changed:
@@ -202,9 +207,15 @@ async def _run_queued_job(job_id: str):
         mode = args.get("mode", "image_to_video")
         image_value = job.get("image_path")
         image_path = Path(image_value) if image_value else None
+        video_value = job.get("video_path")
+        video_path = Path(video_value) if video_value else None
         if mode == "image_to_video" and (image_path is None or not image_path.is_file()):
             message = "The queued starting image is missing or has expired. Upload the image again and submit a new job."
             _patch_job(job_id, status="failed", stage="failed", progress=0, error=message, error_type="MissingSourceImage", finished_at=datetime.now(timezone.utc).isoformat())
+            return
+        if mode == "video_to_video" and (video_path is None or not video_path.is_file()):
+            message = "The queued source video is missing or has expired. Upload the source clip again and submit a new job."
+            _patch_job(job_id, status="failed", stage="failed", progress=0, error=message, error_type="MissingSourceVideo", finished_at=datetime.now(timezone.utc).isoformat())
             return
         _patch_job(job_id, status="running", stage="preparing", progress=5, started_at=datetime.now(timezone.utc).isoformat(), error=None, error_type=None)
         try:
@@ -222,6 +233,14 @@ async def _run_queued_job(job_id: str):
                     args.get("negative_prompt", ""), args.get("seed", 31337),
                     args.get("duration_seconds", 5), args.get("steps", 25), args.get("cfg", 1.0),
                 )
+            elif engine_id == "comfyui-service" and mode == "video_to_video":
+                reference_paths = [path for path in job.get("reference_paths", []) if path and Path(path).is_file()]
+                result = await run_in_threadpool(
+                    generate_comfyui_video_to_video, str(video_path), args.get("prompt", ""),
+                    args.get("negative_prompt", ""), args.get("seed", 31337), args.get("duration_seconds", 5),
+                    args.get("steps", 25), args.get("cfg", 1.0), args.get("aspect_ratio", "16:9"),
+                    args.get("resolution", "480p"), reference_paths,
+                )
             elif engine_id == "framepack-service" and mode == "image_to_video":
                 result = await run_in_threadpool(
                     generate_video, str(image_path), args.get("prompt", ""), args.get("negative_prompt", ""),
@@ -234,6 +253,11 @@ async def _run_queued_job(job_id: str):
             _patch_job(job_id, stage="saving_output", progress=90)
             generation_id = uuid.uuid4().hex[:12]
             saved_image = None
+            saved_source_video = None
+            if video_path is not None and video_path.is_file():
+                source_suffix = video_path.suffix.lower() if video_path.suffix.lower() in {".mp4", ".mov", ".webm"} else ".mp4"
+                saved_source_video = OUTPUT_DIR / f"source-{generation_id}{source_suffix}"
+                shutil.copy2(video_path, saved_source_video)
             if image_path is not None and image_path.is_file():
                 suffix = image_path.suffix.lower() if image_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} else ".png"
                 saved_image = OUTPUT_DIR / f"start-{generation_id}{suffix}"
@@ -242,7 +266,7 @@ async def _run_queued_job(job_id: str):
             else:
                 result["start_image"] = None
             result["file_path"] = str((OUTPUT_DIR / result["filename"]).resolve())
-            entry = {"id": generation_id, "created_at": datetime.now(timezone.utc).isoformat(), "filename": result["filename"], "video": result["video"], "file_path": result["file_path"], "start_image": result["start_image"], "start_image_path": str(saved_image.resolve()) if saved_image else None, "prompt": args.get("prompt", ""), "duration_seconds": args.get("duration_seconds", 5), "mode": mode, "folder": "General"}
+            entry = {"id": generation_id, "created_at": datetime.now(timezone.utc).isoformat(), "filename": result["filename"], "video": result["video"], "file_path": result["file_path"], "start_image": result["start_image"], "start_image_path": str(saved_image.resolve()) if saved_image else None, "source_video": f"/api/v1/outputs/sources/{saved_source_video.name}" if saved_source_video else None, "source_video_path": str(saved_source_video.resolve()) if saved_source_video else None, "prompt": args.get("prompt", ""), "duration_seconds": args.get("duration_seconds", 5), "mode": mode, "folder": "General"}
             history = json.loads(HISTORY_FILE.read_text(encoding="utf-8")) if HISTORY_FILE.exists() else []
             if not isinstance(history, list): history = []
             history.insert(0, entry)
@@ -321,6 +345,7 @@ def capabilities():
     framepack_ready = bool(framepack.get("available"))
     comfyui_ready = bool(comfyui.get("configured"))
     comfyui_text_ready = bool(comfyui.get("text_to_video_configured"))
+    comfyui_video_ready = bool(comfyui.get("video_to_video_configured"))
     image_ready = framepack_ready or comfyui_ready
     image_engines = []
     if framepack_ready:
@@ -334,17 +359,17 @@ def capabilities():
              "note": ("Ready through " + " and ".join("FramePack" if item == "framepack-service" else "ComfyUI" for item in image_engines) + ".") if image_ready else "Unavailable: neither FramePack nor a configured ComfyUI workflow is reachable."},
             {"mode": "text_to_video", "label": "Text to Video", "available": comfyui_text_ready, "engines": ["comfyui-service"] if comfyui_text_ready else [],
              "note": "Ready through the configured ComfyUI text-to-video workflow." if comfyui_text_ready else (comfyui.get("text_workflow_error") or "Configure a dedicated ComfyUI API-format text-to-video workflow to enable this mode.")},
-            {"mode": "video_to_video", "label": "Video to Video", "available": False, "engines": [],
-             "note": "Video input transformation is not connected yet. The next adapter must accept a source video and preserve its motion or structure."},
+            {"mode": "video_to_video", "label": "Video to Video", "available": comfyui_video_ready, "engines": ["comfyui-service"] if comfyui_video_ready else [], "reference_slots": int(comfyui.get("video_reference_slots", 0)),
+             "note": "Ready through the configured ComfyUI video-to-video workflow." if comfyui_video_ready else (comfyui.get("video_workflow_error") or "Configure a ComfyUI API-format video-to-video workflow with a source-video loader and video output node.")},
             {"mode": "upscaling", "label": "Video Upscaling", "available": False, "engines": [],
              "note": "No video upscaling pipeline is connected yet. A dedicated upscaler and output validation are required."},
         ],
         "engines": [
             {"id": "framepack-service", "name": "FramePack", "available": framepack_ready,
              "supported_modes": ["image_to_video"] if framepack_ready else [], "message": framepack.get("message", "")},
-            {"id": "comfyui-service", "name": "ComfyUI", "available": comfyui_ready or comfyui_text_ready,
-             "configured": comfyui_ready, "text_to_video_configured": comfyui_text_ready,
-             "supported_modes": (["image_to_video"] if comfyui_ready else []) + (["text_to_video"] if comfyui_text_ready else []), "message": comfyui.get("message", "")},
+            {"id": "comfyui-service", "name": "ComfyUI", "available": comfyui_ready or comfyui_text_ready or comfyui_video_ready,
+             "configured": comfyui_ready, "text_to_video_configured": comfyui_text_ready, "video_to_video_configured": comfyui_video_ready,
+             "supported_modes": (["image_to_video"] if comfyui_ready else []) + (["text_to_video"] if comfyui_text_ready else []) + (["video_to_video"] if comfyui_video_ready else []), "message": comfyui.get("message", "")},
         ],
         "product_direction": "Beginner-friendly local video creation with Image to Video, Text to Video, Video to Video, and Video Upscaling.",
     }
@@ -423,53 +448,100 @@ async def create_generation(
 
 @app.post("/api/v1/generations/queue")
 async def enqueue_generation(
-    background_tasks: BackgroundTasks, image: UploadFile | None = File(None), prompt: str = Form(...),
+    background_tasks: BackgroundTasks, image: UploadFile | None = File(None), video: UploadFile | None = File(None), references: list[UploadFile] | None = File(None), prompt: str = Form(...),
     mode: str = Form("image_to_video"), negative_prompt: str = Form(""), seed: int = Form(31337), duration_seconds: float = Form(5),
     latent_window_size: int = Form(9), steps: int = Form(25), cfg: float = Form(1.0),
     aspect_ratio: str = Form("16:9"), resolution: str = Form("480p"),
     gs: float = Form(10.0), rs: float = Form(0.0), gpu_memory_preservation: float = Form(6),
     use_teacache: bool = Form(True), mp4_crf: int = Form(16), engine_id: str = Form("framepack-service"), model_library_preference_id: str = Form(""),
 ):
-    if mode not in {"image_to_video", "text_to_video"}:
+    if mode not in {"image_to_video", "text_to_video", "video_to_video"}:
         raise HTTPException(status_code=400, detail=f"The {mode.replace('_', ' ')} workflow is not connected yet. Check GET /api/v1/capabilities for currently available workflows.")
-    if mode == "text_to_video" and engine_id != "comfyui-service":
-        raise HTTPException(status_code=400, detail="Text to Video currently requires the ComfyUI text-to-video workflow.")
+    if mode in {"text_to_video", "video_to_video"} and engine_id != "comfyui-service":
+        raise HTTPException(status_code=400, detail=f"{mode.replace('_', ' ').title()} currently requires its configured ComfyUI workflow.")
     if mode == "image_to_video" and engine_id not in {"framepack-service", "comfyui-service"}:
         raise HTTPException(status_code=400, detail="Unknown inference engine. Choose FramePack or ComfyUI.")
     if engine_id == "comfyui-service":
         status = comfyui_status()
-        configured = status.get("text_to_video_configured") if mode == "text_to_video" else status.get("configured")
+        configured = status.get("text_to_video_configured") if mode == "text_to_video" else status.get("video_to_video_configured") if mode == "video_to_video" else status.get("configured")
         if not configured:
-            detail = status.get("text_workflow_error") if mode == "text_to_video" else status.get("workflow_error")
+            detail = status.get("text_workflow_error") if mode == "text_to_video" else status.get("video_workflow_error") if mode == "video_to_video" else status.get("workflow_error")
             raise HTTPException(status_code=400, detail=detail or status.get("message") or "ComfyUI workflow is not configured.")
+        if mode == "video_to_video" and len(references or []) > int(status.get("video_reference_slots", 0)):
+            raise HTTPException(status_code=400, detail=f"This ComfyUI video workflow maps {status.get('video_reference_slots', 0)} reference image slot(s); remove extra references or configure additional node mappings.")
     if not prompt.strip():
         raise HTTPException(status_code=400, detail="A positive prompt is required.")
+    video_suffix = ""
     if mode == "image_to_video":
         if image is None or not image.content_type or not image.content_type.startswith("image/"):
             raise HTTPException(status_code=400, detail="Please upload a valid starting image file.")
         suffix = Path(image.filename or "input.png").suffix.lower()
         if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
             raise HTTPException(status_code=400, detail="Supported image formats: PNG, JPG, JPEG, WEBP.")
+        video = None
+    elif mode == "video_to_video":
+        if video is None or not (video.content_type or "").startswith("video/"):
+            raise HTTPException(status_code=400, detail="Please upload a source video clip.")
+        video_suffix = Path(video.filename or "source.mp4").suffix.lower()
+        if video_suffix not in {".mp4", ".mov", ".webm"}:
+            raise HTTPException(status_code=400, detail="Supported source video formats: MP4, MOV, WEBM.")
+        image = None
+        suffix = ""
     else:
         suffix = ""
         image = None
+        video = None
+    references = references or []
+    if mode == "video_to_video":
+        if len(references) > 4:
+            raise HTTPException(status_code=400, detail="Choose up to four reference images.")
+        for reference in references:
+            if not (reference.content_type or "").startswith("image/") or Path(reference.filename or "ref.png").suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+                raise HTTPException(status_code=400, detail="Reference files must be PNG, JPG, JPEG, or WEBP images.")
+    else:
+        references = []
     if not 1 <= duration_seconds <= 120 or not 1 <= latent_window_size <= 33 or not 1 <= steps <= 100:
         raise HTTPException(status_code=400, detail="One or more generation settings are outside the supported range.")
     if aspect_ratio not in {"16:9", "9:16", "1:1"} or resolution not in {"480p", "720p", "1080p"}:
         raise HTTPException(status_code=400, detail="Choose a supported aspect ratio and resolution.")
+    if video is not None:
+        video_size = video.size
+        if video_size is None:
+            video.file.seek(0, 2); video_size = video.file.tell(); video.file.seek(0)
+        if video_size > 500 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Source video exceeds the 500 MB upload limit.")
+    for reference in references:
+        ref_size = reference.size
+        if ref_size is None:
+            reference.file.seek(0, 2); ref_size = reference.file.tell(); reference.file.seek(0)
+        if ref_size > 20 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Each reference image must be 20 MB or smaller.")
     job_id = uuid.uuid4().hex[:12]
     saved_input = None
+    saved_video = None
+    saved_references = []
     image_name = None
     if image is not None:
         saved_input = JOB_UPLOAD_DIR / f"{job_id}{suffix}"
         with saved_input.open("wb") as output:
             shutil.copyfileobj(image.file, output)
         image_name = image.filename or saved_input.name
-    settings = {"mode": mode, "prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "aspect_ratio": aspect_ratio, "resolution": resolution, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None}
+    if video is not None:
+        saved_video = JOB_UPLOAD_DIR / f"{job_id}{video_suffix}"
+        with saved_video.open("wb") as output:
+            shutil.copyfileobj(video.file, output)
+        image_name = video.filename or saved_video.name
+    for index, reference in enumerate(references):
+        ref_suffix = Path(reference.filename or f"reference-{index}.png").suffix.lower()
+        ref_target = JOB_UPLOAD_DIR / f"{job_id}-ref-{index}{ref_suffix}"
+        with ref_target.open("wb") as output:
+            shutil.copyfileobj(reference.file, output)
+        saved_references.append(str(ref_target))
+    settings = {"mode": mode, "prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "aspect_ratio": aspect_ratio, "resolution": resolution, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None, "reference_count": len(saved_references)}
     now = datetime.now(timezone.utc).isoformat()
     _cleanup_old_queue_sources()
     jobs = _read_jobs()
-    job = {"id": job_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "settings": settings, "image_path": str(saved_input) if saved_input else None, "image_name": image_name}
+    job = {"id": job_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "settings": settings, "image_path": str(saved_input) if saved_input else None, "video_path": str(saved_video) if saved_video else None, "reference_paths": saved_references, "image_name": image_name}
     jobs.append(job)
     _write_jobs(jobs)
     background_tasks.add_task(_run_queued_job, job_id)
@@ -499,8 +571,10 @@ def cancel_queued_generation(job_id: str):
     if not job: raise HTTPException(status_code=404, detail="Queue job not found.")
     if job.get("status") != "queued": raise HTTPException(status_code=409, detail="Only jobs that have not started can be cancelled.")
     _patch_job(job_id, status="cancelled", finished_at=datetime.now(timezone.utc).isoformat())
-    try: Path(job.get("image_path") or "").unlink(missing_ok=True)
-    except OSError: pass
+    for source in [job.get("image_path"), job.get("video_path"), *(job.get("reference_paths") or [])]:
+        if source:
+            try: Path(source).unlink(missing_ok=True)
+            except OSError: pass
     return {"status": "cancelled", "id": job_id}
 
 @app.post("/api/v1/generations/queue/{job_id}/retry")
@@ -512,6 +586,10 @@ def retry_queued_generation(job_id: str, background_tasks: BackgroundTasks):
     image_path = Path(image_value) if image_value else None
     if job.get("settings", {}).get("mode") == "image_to_video" and (image_path is None or not image_path.is_file()):
         raise HTTPException(status_code=410, detail="Original queued image is no longer available. Upload it again and submit a new job.")
+    video_value = job.get("video_path")
+    video_path = Path(video_value) if video_value else None
+    if job.get("settings", {}).get("mode") == "video_to_video" and (video_path is None or not video_path.is_file()):
+        raise HTTPException(status_code=410, detail="Original queued source video is no longer available. Upload it again and submit a new job.")
     new_id = uuid.uuid4().hex[:12]
     now = datetime.now(timezone.utc).isoformat()
     retry = {**job, "id": new_id, "status": "queued", "stage": "queued", "progress": 0, "created_at": now, "updated_at": now, "started_at": None, "finished_at": None, "error": None, "error_type": None, "failure_hint": None, "result": None, "source_cleaned": False, "retry_of": job_id}
@@ -588,6 +666,17 @@ def get_output(filename: str):
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Output not found.")
     return FileResponse(target, media_type="video/mp4", filename=filename)
+
+@app.get("/api/v1/outputs/sources/{filename}")
+def get_output_source_video(filename: str):
+    if Path(filename).name != filename or not filename.startswith("source-") or Path(filename).suffix.lower() not in {".mp4", ".mov", ".webm"}:
+        raise HTTPException(status_code=404, detail="Source video not found.")
+    target = OUTPUT_DIR / filename
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Source video not found.")
+    media_type = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}[target.suffix.lower()]
+    return FileResponse(target, media_type=media_type, filename=filename)
+
 
 @app.post("/api/v1/generations/validate")
 def validate_generation(request: GenerateRequest):
