@@ -1,10 +1,36 @@
+# LocalAIStudio v0.8.0 — Reference Library Studio
+
+## v0.8.0 changes
+- Replaced the basic reference thumbnail picker with a dedicated Reference Library panel.
+- Added drag-and-drop image upload, named references, role assignment (character, object/prop, environment, visual style, motion/pose), and notes.
+- Added per-reference removal, clear-all, file-size display, and reference-count display.
+- Reference metadata is included with generation queue settings and saved project/preset settings.
+- Role labels organize references for users; they do not automatically alter ComfyUI conditioning. The selected API workflow must map compatible reference inputs.
+- The UI remains ComfyUI-dependent for reference generation; FramePack still uses only its starting image.
+
+## Important limitation
+This release improves reference organization and upload UX. It does not create or validate a Wan/VACE/IPAdapter graph, nor does it guarantee that every role can be consumed by every ComfyUI workflow. Actual reference conditioning depends on the node mappings in the configured API workflow.
+
+# LocalAIStudio v0.8.0 — Multi-Reference Studio
+
+## What's new
+- ComfyUI Image-to-Video can now accept multiple additional reference images, mapped to explicit Load Image nodes in the configured API workflow.
+- Added `COMFYUI_IMAGE_REFERENCE_NODE_IDS` and `COMFYUI_IMAGE_REFERENCE_INPUTS` environment settings. The original starting image remains mapped through `COMFYUI_IMAGE_NODE_ID` / `COMFYUI_IMAGE_INPUT`; additional references occupy the configured slots in upload order.
+- Capability reporting exposes the number of mapped Image-to-Video and Video-to-Video reference slots. Requests that exceed configured slots are rejected before entering the queue.
+- Image-to-Video references are persisted with queued jobs and forwarded to ComfyUI at execution time. FramePack remains single-start-image only.
+
+## Important limitations
+- This is a configurable multi-image input bridge, not an automatic VACE installer or a guaranteed multi-reference identity-conditioning graph. Each extra node must exist in the user's ComfyUI API-format workflow and be connected to model-supported conditioning logic.
+- The UI maps references in order; semantic roles such as character, object, environment, and style are determined by the ComfyUI graph, not inferred by LocalAIStudio.
+- ComfyUI and model weights are not bundled. This build has not been run against the user's RTX 5060; successful inference depends on the installed workflow, custom nodes, models, and VRAM use.
+
 # LocalAIStudio
 
-**Current project version: v0.6.9 — local-first ComfyUI architecture and 8GB hardware profile.**
+**Current project version: v0.7.0 — configurable multi-reference ComfyUI Image-to-Video support.**
 
 Beginner-friendly local AI video generation desktop app scaffold.
 
-## Current status (v0.6.9)
+## Current status (v0.7.0)
 - React/Vite desktop UI and Tauri 2 wrapper with four planned beginner-friendly workflows.
 - FastAPI local backend with a live per-mode capability registry.
 - ComfyUI is the designated primary local runtime; FramePack remains an optional legacy image-to-video connector. ComfyUI workflows still require local API-format graph configuration.

@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 
 type Mode = 'Image to Video' | 'Text to Video' | 'Video to Video' | 'Upscaling';
+type ReferenceRole = 'character' | 'object' | 'environment' | 'style' | 'motion';
+type ReferenceMeta = { name: string; role: ReferenceRole; notes: string };
 const modeKeys: Record<Mode, string> = { 'Image to Video': 'image_to_video', 'Text to Video': 'text_to_video', 'Video to Video': 'video_to_video', 'Upscaling': 'upscaling' };
 type Creation = {
   id: string; created_at: string; filename: string; video: string;
@@ -40,6 +42,8 @@ function App() {
   const [file, setFile] = useState<File | null>(null);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [references, setReferences] = useState<File[]>([]);
+  const [referenceMeta, setReferenceMeta] = useState<ReferenceMeta[]>([]);
+  const [referenceDragOver, setReferenceDragOver] = useState(false);
   const [startImageAssetId, setStartImageAssetId] = useState('');
   const [sourceVideoAssetId, setSourceVideoAssetId] = useState('');
   const [referenceAssetIds, setReferenceAssetIds] = useState<string[]>([]);
@@ -183,7 +187,7 @@ function App() {
     if (v.duration_seconds != null) setDuration(String(v.duration_seconds)); if (v.aspect_ratio) setRatio(v.aspect_ratio); if (v.resolution) setResolution(v.resolution);
     if (v.seed != null) setSeed(String(v.seed)); if (v.steps != null) setSteps(String(v.steps)); if (v.cfg != null) setCfg(String(v.cfg)); if (v.guidance_scale != null) setGuidanceScale(String(v.guidance_scale));
     if (typeof v.use_teacache === 'boolean') setTeaCache(v.use_teacache); if (v.mp4_crf != null) setMp4Crf(String(v.mp4_crf));
-    setFile(null); setVideoFile(null); setSourceVideoAssetId(''); setReferences([]); setStartImageAssetId(v.start_image_asset_id || ''); setReferenceAssetIds(Array.isArray(v.reference_asset_ids) ? v.reference_asset_ids : []);
+    setFile(null); setVideoFile(null); setSourceVideoAssetId(''); setReferences([]); setReferenceMeta([]); setStartImageAssetId(v.start_image_asset_id || ''); setReferenceAssetIds(Array.isArray(v.reference_asset_ids) ? v.reference_asset_ids : []);
     if (v.engine_id === 'framepack-service' || v.engine_id === 'comfyui-service') setEngineId(v.engine_id);
     const engineNote = v.engine_id === 'comfyui-service' && !modelRuntime?.generation_engines?.some((item: any) => item.id === 'comfyui-service' && item.configured) ? ' ComfyUI is not currently configured; configure its API workflow before generating.' : '';
     const preferenceNote = v.model_library_preference_id && v.model_library_preference_id !== modelRuntime?.active_library_model?.model_id ? ' The profile references a different library model; the active FramePack engine will remain unchanged.' : '';
@@ -219,7 +223,7 @@ function App() {
       }
       const latestCreation = creations.find(item => item.id === latestGenerationId) || creations.find(item => item.filename === videoName);
       const generationId = latestGenerationId || latestCreation?.id;
-      const settings = { mode, engine_id: engineId, model_library_preference_id: modelRuntime?.active_library_model?.model_id || null, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution, seed, steps, cfg, guidance_scale: guidanceScale, use_teacache: teaCache, mp4_crf: mp4Crf, start_image_asset_id: savedStartId, source_video_asset_id: savedVideoId, reference_asset_ids: savedReferenceIds };
+      const settings = { mode, engine_id: engineId, model_library_preference_id: modelRuntime?.active_library_model?.model_id || null, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution, seed, steps, cfg, guidance_scale: guidanceScale, use_teacache: teaCache, mp4_crf: mp4Crf, start_image_asset_id: savedStartId, source_video_asset_id: savedVideoId, reference_asset_ids: savedReferenceIds, reference_metadata: referenceMeta };
       const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${selectedProjectId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings, ...(generationId ? { generation_id: generationId } : {}) }) });
       const data = await r.json(); if (!r.ok) throw new Error(data.detail || 'Could not save to project.');
       setActiveProject(data);
@@ -229,7 +233,7 @@ function App() {
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Could not save to project.'); }
   }
   function currentGenerationSettings() {
-    return { mode, engine_id: engineId, model_library_preference_id: modelRuntime?.active_library_model?.model_id || null, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution, seed, steps, cfg, guidance_scale: guidanceScale, use_teacache: teaCache, mp4_crf: mp4Crf, start_image_asset_id: startImageAssetId, source_video_asset_id: sourceVideoAssetId, reference_asset_ids: referenceAssetIds };
+    return { mode, engine_id: engineId, model_library_preference_id: modelRuntime?.active_library_model?.model_id || null, prompt, negative_prompt: negative, duration_seconds: duration, aspect_ratio: ratio, resolution, seed, steps, cfg, guidance_scale: guidanceScale, use_teacache: teaCache, mp4_crf: mp4Crf, start_image_asset_id: startImageAssetId, source_video_asset_id: sourceVideoAssetId, reference_asset_ids: referenceAssetIds, reference_metadata: referenceMeta };
   }
   async function loadProjectPresets(projectId: string) {
     try { const r = await fetch(`http://127.0.0.1:8765/api/v1/projects/${projectId}/presets`); if (r.ok) { const d = await r.json(); setProjectPresets(d.items || []); } }
@@ -286,6 +290,7 @@ function App() {
         try { const response = await fetch(`http://127.0.0.1:8765${asset.url}`); if (response.ok) { const blob = await response.blob(); restoredFiles.push(new File([blob], asset.name, { type: asset.content_type || blob.type })); restoredIds.push(asset.id); } } catch {}
       }
       setReferences(restoredFiles); setReferenceAssetIds(restoredIds);
+      setReferenceMeta(restoredFiles.map((item, index) => settings.reference_metadata?.[index] || { name: item.name.replace(/\.[^.]+$/, ''), role: 'character', notes: '' }));
       setActiveProject({ ...activeProject, settings });
       setNotice(`Restored preset “${preset.name}”, including its saved source and reference images where available.`);
       await loadProjects();
@@ -357,6 +362,7 @@ function App() {
       try { const r = await fetch(`http://127.0.0.1:8765${asset.url}`); if (r.ok) { const blob = await r.blob(); restoredRefs.push(new File([blob], asset.name, { type: asset.content_type || blob.type })); restoredRefIds.push(asset.id); } } catch {}
     }
     setReferences(restoredRefs); setReferenceAssetIds(restoredRefIds);
+    setReferenceMeta(restoredRefs.map((item, index) => settings.reference_metadata?.[index] || { name: item.name.replace(/\.[^.]+$/, ''), role: 'character', notes: '' }));
     setNotice(`Project “${project.name}” loaded. Starting image, references, prompts, and generation settings have been restored where saved.`);
     setActivePage('generate');
   }
@@ -408,14 +414,16 @@ function App() {
 
   function addReferences(list: FileList | null) {
     if (!list) return;
-    const incoming = Array.from(list).filter(item => item.type.startsWith('image/')).slice(0, Math.max(0, (mode === 'Video to Video' ? 4 : 8) - references.length));
+    const incoming = Array.from(list).filter(item => item.type.startsWith('image/')).slice(0, Math.max(0, 8 - references.length));
     setReferences(current => [...current, ...incoming].slice(0, 8));
     setReferenceAssetIds(current => [...current, ...incoming.map(() => '')].slice(0, 8));
-    if (incoming.length) setNotice(mode === 'Video to Video' ? 'Reference images added. They will be sent to configured ComfyUI reference-image node slots.' : 'Reference images added. The current FramePack connector still consumes only its starting image.');
+    setReferenceMeta(current => [...current, ...incoming.map(item => ({ name: item.name.replace(/\.[^.]+$/, ''), role: 'character' as ReferenceRole, notes: '' }))].slice(0, 8));
+    if (incoming.length) setNotice(engineId === 'comfyui-service' ? 'Reference images added. Assign a name and role to each one; actual conditioning depends on configured ComfyUI nodes.' : 'References are saved in your workspace, but generation requires ComfyUI. FramePack uses only the starting image.');
   }
 
+  function updateReferenceMeta(index: number, patch: Partial<ReferenceMeta>) { setReferenceMeta(current => current.map((item, i) => i === index ? { ...item, ...patch } : item)); }
   function selectMode(next: Mode) {
-    setMode(next); setFile(null); setVideoFile(null); setReferences([]); setStartImageAssetId(''); setSourceVideoAssetId(''); setReferenceAssetIds([]); setNotice('');
+    setMode(next); setFile(null); setVideoFile(null); setReferences([]); setReferenceMeta([]); setStartImageAssetId(''); setSourceVideoAssetId(''); setReferenceAssetIds([]); setNotice('');
     if (next === 'Text to Video' || next === 'Video to Video') setEngineId('comfyui-service');
     else if (next === 'Image to Video' && engineId === 'comfyui-service' && !modelRuntime?.generation_engines?.some((item: any) => item.id === 'comfyui-service' && item.configured)) setEngineId('framepack-service');
   }
@@ -424,6 +432,7 @@ function App() {
     if (mode === 'Image to Video' && !file) { setNotice('Add a starting image before continuing.'); return; }
     if ((mode === 'Text to Video' || mode === 'Video to Video') && engineId !== 'comfyui-service') { setNotice('Choose the ComfyUI workflow in Advanced settings.'); return; }
     if (mode === 'Video to Video' && !videoFile) { setNotice('Add a source video clip before generating.'); return; }
+    if (engineId === 'comfyui-service' && references.length > Number(modeCapability?.reference_slots || 0)) { setNotice(`This ComfyUI workflow currently maps ${Number(modeCapability?.reference_slots || 0)} reference slot(s), but you added ${references.length}. Configure more reference nodes or remove extra images.`); return; }
     if (!prompt.trim()) { setNotice('Enter a positive prompt before generating.'); return; }
     const durationSeconds = Number(duration);
     if (!Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 120) { setNotice('Duration must be a whole number from 1 to 120 seconds.'); return; }
@@ -441,7 +450,7 @@ function App() {
     body.append('model_library_preference_id', modelRuntime?.active_library_model?.model_id || '');
     if (file && mode === 'Image to Video') body.append('image', file);
     if (videoFile && mode === 'Video to Video') body.append('video', videoFile);
-    if (mode === 'Video to Video') references.forEach(reference => body.append('references', reference));
+    if ((mode === 'Video to Video' || mode === 'Image to Video') && engineId === 'comfyui-service') { references.forEach(reference => body.append('references', reference)); body.append('reference_metadata', JSON.stringify(referenceMeta)); }
     body.append('prompt', prompt); body.append('negative_prompt', negative);
     body.append('duration_seconds', String(durationSeconds)); body.append('aspect_ratio', ratio); body.append('resolution', resolution); body.append('seed', String(Number(seed) || 31337));
     body.append('steps', String(Number(steps) || 25)); body.append('cfg', String(Number(cfg) || 1));
@@ -481,21 +490,19 @@ function App() {
         <div className="workspace-grid">
           <section className="editor-panel">
             <div className="panel-heading"><div><span className="step">01</span><div><h2>Build your scene</h2><p>{modes.find(m => m.name === mode)?.description}</p></div></div><button className="more-btn"><MoreHorizontal size={19}/></button></div>
-            {mode === 'Image to Video' ? <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>PNG, JPG, WEBP</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => { setFile(e.target.files?.[0] || null); setStartImageAssetId(''); }}/>{file ? <><div className="file-icon">{startImagePreview ? <img className="start-image-preview" src={startImagePreview} alt="Starting image preview"/> : <Check size={20}/>}</div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null); setStartImageAssetId('');}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>Add the image you want to bring to life.</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div> : mode === 'Text to Video' ? <div className="workflow-ready-note"><div className="workflow-unavailable-icon"><WandSparkles size={20}/></div><div><b>{modeCapability?.available ? 'Text-to-video workflow ready' : 'Text-to-video setup required'}</b><p>{modeCapability?.note || 'Your prompt will be sent to the configured ComfyUI text-to-video API workflow.'}</p><small>No starting image is required. The ComfyUI graph controls the model architecture and video output node.</small></div></div> : mode === 'Video to Video' ? <div className="field-block"><div className="field-title"><label>Source video clip</label><span>MP4, MOV, WEBM · max 500 MB</span></div><input ref={sourceVideoInput} className="reference-input" type="file" accept="video/mp4,video/quicktime,video/webm" onChange={e => { setVideoFile(e.target.files?.[0] || null); setSourceVideoAssetId(''); }}/><div className={`upload-zone ${videoFile ? 'has-file' : ''}`} onClick={() => sourceVideoInput.current?.click()} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') sourceVideoInput.current?.click(); }}><div className="file-icon">{videoFile ? <Film size={22}/> : <Upload size={20}/>}</div><div className="upload-main"><b>{videoFile ? videoFile.name : 'Choose a source video'}</b><span>{videoFile ? `${(videoFile.size / 1024 / 1024).toFixed(1)} MB · Ready to transform` : 'Select the clip whose motion or content you want to transform.'}</span></div>{videoFile && <button type="button" className="remove-file" onClick={e => {e.stopPropagation();setVideoFile(null);setSourceVideoAssetId('');}}><X size={16}/></button>}</div>{sourceVideoPreview && <video className="source-video-preview" controls playsInline src={sourceVideoPreview}/>}<div className="workflow-ready-note"><div className="workflow-unavailable-icon"><WandSparkles size={20}/></div><div><b>{modeCapability?.available ? 'Video-to-video workflow ready' : 'Video-to-video setup required'}</b><p>{modeCapability?.note || 'Configure a ComfyUI API workflow with a video loader, transformation nodes, and a video output node.'}</p><small>Motion preservation and transformation strength depend on the model and nodes in your workflow.</small></div></div></div> : <div className="workflow-unavailable"><div className="workflow-unavailable-icon"><CircleHelp size={20}/></div><div><b>{mode} is on the roadmap</b><p>{modeCapability?.note || 'This workflow is not connected to an inference engine yet.'}</p><small>Upload a video, choose target quality and resolution, then create an enhanced copy.</small></div></div>}{(mode === 'Image to Video' || mode === 'Video to Video') && <div className="reference-block">
-              <div className="reference-row">
-                <div className="field-title"><label>Reference images</label><span>Optional · up to {mode === 'Video to Video' ? Math.min(4, modeCapability?.reference_slots ?? 0) : 8} images</span></div>
-                <button type="button" className="reference-add" disabled={mode === 'Video to Video' && !(modeCapability?.reference_slots > 0)} onClick={() => referenceInput.current?.click()}><ImagePlus size={16}/> Add images</button>
-                <input ref={referenceInput} className="reference-input" type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={e => { addReferences(e.target.files); e.currentTarget.value = ''; }}/>
-              </div>
-              {referencePreviews.length > 0 && <div className="reference-thumbnails">
-                {referencePreviews.map((item, index) => <div className="reference-thumb" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
-                  <img src={item.url} alt={`Reference ${index + 1}`} />
-                  <button type="button" aria-label={`Remove ${item.file.name}`} title="Remove image" onClick={() => { setReferences(current => current.filter((_, i) => i !== index)); setReferenceAssetIds(current => current.filter((_, i) => i !== index)); }}><X size={12}/></button>
-                  <span>{item.file.name}</span>
-                </div>)}
-              </div>}
-              <p className="reference-note">{mode === 'Video to Video' ? (modeCapability?.reference_slots > 0 ? 'References are uploaded and mapped to configured ComfyUI reference-image nodes. Only mapped slots are consumed.' : 'This ComfyUI workflow has no reference-image slots mapped yet. Add reference-image nodes to the workflow to enable this control.') : 'The current FramePack API accepts one starting image. Extra references are previewed but are not consumed by this FramePack connector.'}</p>
-            </div>}
+            {mode === 'Image to Video' ? <div className="field-block"><div className="field-title"><label>{uploadLabel}</label><span>PNG, JPG, WEBP</span></div><label className={`upload-zone ${file ? 'has-file' : ''}`}><input type="file" accept={accepts} onChange={e => { setFile(e.target.files?.[0] || null); setStartImageAssetId(''); }}/>{file ? <><div className="file-icon">{startImagePreview ? <img className="start-image-preview" src={startImagePreview} alt="Starting image preview"/> : <Check size={20}/>}</div><div className="upload-main"><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(1)} MB · Ready to use</span></div><button type="button" className="remove-file" onClick={e => {e.preventDefault(); setFile(null); setStartImageAssetId('');}}><X size={16}/></button></> : <><div className="upload-icon"><Upload size={20}/></div><div className="upload-main"><b>Drop a file here or <em>browse</em></b><span>Add the image you want to bring to life.</span></div><span className="upload-add"><Plus size={17}/></span></>}</label></div> : mode === 'Text to Video' ? <div className="workflow-ready-note"><div className="workflow-unavailable-icon"><WandSparkles size={20}/></div><div><b>{modeCapability?.available ? 'Text-to-video workflow ready' : 'Text-to-video setup required'}</b><p>{modeCapability?.note || 'Your prompt will be sent to the configured ComfyUI text-to-video API workflow.'}</p><small>No starting image is required. The ComfyUI graph controls the model architecture and video output node.</small></div></div> : mode === 'Video to Video' ? <div className="field-block"><div className="field-title"><label>Source video clip</label><span>MP4, MOV, WEBM · max 500 MB</span></div><input ref={sourceVideoInput} className="reference-input" type="file" accept="video/mp4,video/quicktime,video/webm" onChange={e => { setVideoFile(e.target.files?.[0] || null); setSourceVideoAssetId(''); }}/><div className={`upload-zone ${videoFile ? 'has-file' : ''}`} onClick={() => sourceVideoInput.current?.click()} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') sourceVideoInput.current?.click(); }}><div className="file-icon">{videoFile ? <Film size={22}/> : <Upload size={20}/>}</div><div className="upload-main"><b>{videoFile ? videoFile.name : 'Choose a source video'}</b><span>{videoFile ? `${(videoFile.size / 1024 / 1024).toFixed(1)} MB · Ready to transform` : 'Select the clip whose motion or content you want to transform.'}</span></div>{videoFile && <button type="button" className="remove-file" onClick={e => {e.stopPropagation();setVideoFile(null);setSourceVideoAssetId('');}}><X size={16}/></button>}</div>{sourceVideoPreview && <video className="source-video-preview" controls playsInline src={sourceVideoPreview}/>}<div className="workflow-ready-note"><div className="workflow-unavailable-icon"><WandSparkles size={20}/></div><div><b>{modeCapability?.available ? 'Video-to-video workflow ready' : 'Video-to-video setup required'}</b><p>{modeCapability?.note || 'Configure a ComfyUI API workflow with a video loader, transformation nodes, and a video output node.'}</p><small>Motion preservation and transformation strength depend on the model and nodes in your workflow.</small></div></div></div> : <div className="workflow-unavailable"><div className="workflow-unavailable-icon"><CircleHelp size={20}/></div><div><b>{mode} is on the roadmap</b><p>{modeCapability?.note || 'This workflow is not connected to an inference engine yet.'}</p><small>Upload a video, choose target quality and resolution, then create an enhanced copy.</small></div></div>}            {(mode === 'Image to Video' || mode === 'Video to Video') && <section className="reference-studio">
+              <div className="reference-studio-heading"><div><span className="eyebrow">REFERENCE LIBRARY</span><h3>Guide your generation</h3><p>Add images, name each reference, and tell the workflow what it represents.</p></div><span className="reference-count">{references.length}/8</span></div>
+              <input ref={referenceInput} className="reference-input" type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={e => { addReferences(e.target.files); e.currentTarget.value = ''; }}/>
+              <button type="button" className={`reference-dropzone ${referenceDragOver ? 'drag-over' : ''}`} disabled={references.length >= 8} onClick={() => referenceInput.current?.click()} onDragOver={e => { e.preventDefault(); setReferenceDragOver(true); }} onDragLeave={() => setReferenceDragOver(false)} onDrop={e => { e.preventDefault(); setReferenceDragOver(false); addReferences(e.dataTransfer.files); }}>
+                <span className="reference-drop-icon"><ImagePlus size={22}/></span><span className="reference-drop-copy"><b>Drop reference images here</b><small>or <em>browse files</em> · PNG, JPG, WEBP · up to 20 MB each</small></span><span className="reference-drop-action"><Plus size={15}/> Add images</span>
+              </button>
+              {referencePreviews.length > 0 ? <div className="reference-card-grid">{referencePreviews.map((item, index) => <article className="reference-card" key={`${item.file.name}-${item.file.lastModified}-${index}`}>
+                <div className="reference-card-image"><img src={item.url} alt={referenceMeta[index]?.name || `Reference ${index + 1}`}/><span className="reference-index">REF {String(index + 1).padStart(2, '0')}</span><button type="button" aria-label={`Remove ${item.file.name}`} title="Remove reference" onClick={() => { setReferences(current => current.filter((_, i) => i !== index)); setReferenceAssetIds(current => current.filter((_, i) => i !== index)); setReferenceMeta(current => current.filter((_, i) => i !== index)); }}><X size={14}/></button></div>
+                <div className="reference-card-fields"><label>Reference name<input value={referenceMeta[index]?.name || ''} maxLength={48} onChange={e => updateReferenceMeta(index, { name: e.target.value })} placeholder="e.g. Jade Dragon"/></label><label>Role<select value={referenceMeta[index]?.role || 'character'} onChange={e => updateReferenceMeta(index, { role: e.target.value as ReferenceRole })}><option value="character">Character</option><option value="object">Object / Prop</option><option value="environment">Environment</option><option value="style">Visual style</option><option value="motion">Motion / Pose</option></select></label><label className="reference-notes-label">Notes <input value={referenceMeta[index]?.notes || ''} maxLength={120} onChange={e => updateReferenceMeta(index, { notes: e.target.value })} placeholder="Costume, colors, appearance…"/></label></div>
+                <div className="reference-card-footer"><span>{(item.file.size / 1024 / 1024).toFixed(1)} MB</span><span className="reference-role-pill">{(referenceMeta[index]?.role || 'character').replace('_', ' ')}</span></div>
+              </article>)}</div> : <div className="reference-empty-state"><Layers3 size={23}/><b>Your reference collection is empty</b><span>Add a character, creature, prop, or environment to start building visual consistency.</span></div>}
+              <div className="reference-studio-foot"><span>{engineId !== 'comfyui-service' ? 'Switch to ComfyUI to use reference images. FramePack only consumes the starting image.' : modeCapability?.reference_slots > 0 ? `${modeCapability.reference_slots} reference slot(s) detected in the active ComfyUI workflow. Role labels organize your library; actual conditioning depends on the graph mapping.` : 'No reference slots are mapped in this ComfyUI workflow yet. Configure the image reference node IDs before generation.'}</span><button type="button" className="reference-clear" disabled={!references.length} onClick={() => { setReferences([]); setReferenceAssetIds([]); setReferenceMeta([]); }}>Clear all</button></div>
+            </section>}
             <div className="field-block"><div className="field-title"><label>Positive prompt</label><span>Describe what you want</span></div><textarea value={prompt} onChange={e => setPrompt(e.target.value)} rows={4} placeholder="Describe the scene, subject, motion, camera, and atmosphere…"/><div className="textarea-footer"><span>Be specific about movement and camera direction.</span><button onClick={() => setPrompt('A cinematic shot, gentle camera movement, natural light, realistic details.')}><Sparkles size={13}/> Example</button></div></div>
             <div className="field-block"><div className="field-title"><label>Negative prompt</label><span>What to avoid</span></div><textarea className="negative" value={negative} onChange={e => setNegative(e.target.value)} rows={2} placeholder="Things you don't want in the result…"/></div>
             <button className="advanced-toggle" onClick={() => setAdvanced(!advanced)}><Settings2 size={16}/> Advanced settings <ChevronDown size={15} className={advanced ? 'rotate' : ''}/><span>Optional</span></button>
