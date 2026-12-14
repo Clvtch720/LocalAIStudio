@@ -1,5 +1,7 @@
 # LocalAIStudio
 
+**Current project version: v0.6.6 — automatic environment loading and FramePack managed launcher.**
+
 Beginner-friendly local AI video generation desktop app scaffold.
 
 ## Current status (v0.6.3)
@@ -111,6 +113,22 @@ python -m pip install -r requirements.txt
 
 Restart the backend after updating. Check `GET /api/v1/models/compatibility` and look for `system_ram_gb` and `system_memory.total_ram_gb`.
 
+
+
+## v0.6.6 — local engine setup
+
+The backend now automatically loads a project-root `.env` file before reading FramePack and engine settings. Copy `.env.example` to `.env` in the LocalAIStudio root. The example includes your confirmed FramePack folder (`D:\AI_Models\FramePack`) and the default local URL. Restart the backend after changing `.env`. Existing Windows environment variables take priority over `.env` values.
+
+When running on Windows with `FRAMEPACK_WORKDIR` set, Engine Manager can launch FramePack through `backend\scripts\run_framepack_managed.bat`. This dedicated launcher calls FramePack's `environment.bat`, uses its bundled Python, and starts Gradio without opening a browser or waiting at a `pause` prompt. Your original FramePack `run.bat` is not modified. LocalAIStudio only terminates a process tree it launched itself; manually started FramePack instances are detected but left untouched.
+
+ComfyUI remains optional and unconfigured. Leave its values blank until ComfyUI is installed.
+
+### Configure
+
+1. Copy `.env.example` to `.env` in the LocalAIStudio project root.
+2. Confirm `FRAMEPACK_WORKDIR=D:\AI_Models\FramePack` (the Windows path may also be written with single backslashes).
+3. Restart the backend.
+4. Open Engine Manager and use Start on FramePack.
 
 ## FramePack connector (v0.4 integration)
 
