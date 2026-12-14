@@ -16,7 +16,7 @@ from app.services.comfyui import comfyui_status, generate_video as generate_comf
 from app.services.engine_manager import activate_engine, release_engine, engine_manager_status, engine_log, shutdown_managed_engines, public_engine_config, save_engine_config, ENGINE_CONFIG, _reachable
 from app.api.models import router as models_router
 
-app = FastAPI(title="Local AI Studio API", version="0.1.0")
+app = FastAPI(title="Local AI Studio API", version="0.8.0")
 app.include_router(models_router)
 
 UPLOAD_DIR = Path(tempfile.gettempdir()) / "localai-studio-uploads"
@@ -229,10 +229,11 @@ async def _run_queued_job(job_id: str):
                     args.get("aspect_ratio", "16:9"), args.get("resolution", "480p"),
                 )
             elif engine_id == "comfyui-service" and mode == "image_to_video":
+                reference_paths = [path for path in job.get("reference_paths", []) if path and Path(path).is_file()]
                 result = await run_in_threadpool(
                     generate_comfyui_video, str(image_path), args.get("prompt", ""),
                     args.get("negative_prompt", ""), args.get("seed", 31337),
-                    args.get("duration_seconds", 5), args.get("steps", 25), args.get("cfg", 1.0),
+                    args.get("duration_seconds", 5), args.get("steps", 25), args.get("cfg", 1.0), reference_paths,
                 )
             elif engine_id == "comfyui-service" and mode == "video_to_video":
                 reference_paths = [path for path in job.get("reference_paths", []) if path and Path(path).is_file()]
@@ -427,7 +428,7 @@ def capabilities():
     return {
         "modes": [
             {"mode": "image_to_video", "label": "Image to Video", "available": image_ready,
-             "engines": image_engines,
+             "reference_slots": int(comfyui.get("image_reference_slots", 0)), "engines": image_engines,
              "note": ("Ready through " + " and ".join("FramePack" if item == "framepack-service" else "ComfyUI" for item in image_engines) + ".") if image_ready else "Unavailable: neither FramePack nor a configured ComfyUI workflow is reachable."},
             {"mode": "text_to_video", "label": "Text to Video", "available": comfyui_text_ready, "engines": ["comfyui-service"] if comfyui_text_ready else [],
              "note": "Ready through the configured ComfyUI text-to-video workflow." if comfyui_text_ready else (comfyui.get("text_workflow_error") or "Configure a dedicated ComfyUI API-format text-to-video workflow to enable this mode.")},
@@ -525,7 +526,7 @@ async def enqueue_generation(
     latent_window_size: int = Form(9), steps: int = Form(25), cfg: float = Form(1.0),
     aspect_ratio: str = Form("16:9"), resolution: str = Form("480p"),
     gs: float = Form(10.0), rs: float = Form(0.0), gpu_memory_preservation: float = Form(6),
-    use_teacache: bool = Form(True), mp4_crf: int = Form(16), engine_id: str = Form("framepack-service"), model_library_preference_id: str = Form(""),
+    use_teacache: bool = Form(True), mp4_crf: int = Form(16), engine_id: str = Form("framepack-service"), model_library_preference_id: str = Form(""), reference_metadata: str = Form("[]"),
 ):
     if mode not in {"image_to_video", "text_to_video", "video_to_video"}:
         raise HTTPException(status_code=400, detail=f"The {mode.replace('_', ' ')} workflow is not connected yet. Check GET /api/v1/capabilities for currently available workflows.")
@@ -541,6 +542,8 @@ async def enqueue_generation(
             raise HTTPException(status_code=400, detail=detail or status.get("message") or "ComfyUI workflow is not configured.")
         if mode == "video_to_video" and len(references or []) > int(status.get("video_reference_slots", 0)):
             raise HTTPException(status_code=400, detail=f"This ComfyUI video workflow maps {status.get('video_reference_slots', 0)} reference image slot(s); remove extra references or configure additional node mappings.")
+        if mode == "image_to_video" and len(references or []) > int(status.get("image_reference_slots", 0)):
+            raise HTTPException(status_code=400, detail=f"This ComfyUI image-to-video workflow maps {status.get('image_reference_slots', 0)} reference image slot(s); remove extra references or configure COMFYUI_IMAGE_REFERENCE_NODE_IDS.")
     if not prompt.strip():
         raise HTTPException(status_code=400, detail="A positive prompt is required.")
     video_suffix = ""
@@ -564,9 +567,26 @@ async def enqueue_generation(
         image = None
         video = None
     references = references or []
-    if mode == "video_to_video":
-        if len(references) > 4:
-            raise HTTPException(status_code=400, detail="Choose up to four reference images.")
+    try:
+        parsed_reference_metadata = json.loads(reference_metadata or "[]")
+        if not isinstance(parsed_reference_metadata, list):
+            raise ValueError("Reference metadata must be a list.")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Reference metadata must be valid JSON.")
+    if len(parsed_reference_metadata) > 8:
+        raise HTTPException(status_code=400, detail="Choose up to eight reference metadata entries.")
+    normalized_reference_metadata = []
+    allowed_reference_roles = {"character", "object", "environment", "style", "motion"}
+    for item in parsed_reference_metadata:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=400, detail="Each reference metadata entry must be an object.")
+        role = str(item.get("role", "character"))
+        if role not in allowed_reference_roles:
+            raise HTTPException(status_code=400, detail="Unsupported reference role.")
+        normalized_reference_metadata.append({"name": str(item.get("name", ""))[:48], "role": role, "notes": str(item.get("notes", ""))[:120]})
+    if mode in {"video_to_video", "image_to_video"} and engine_id == "comfyui-service":
+        if len(references) > 8:
+            raise HTTPException(status_code=400, detail="Choose up to eight reference images.")
         for reference in references:
             if not (reference.content_type or "").startswith("image/") or Path(reference.filename or "ref.png").suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
                 raise HTTPException(status_code=400, detail="Reference files must be PNG, JPG, JPEG, or WEBP images.")
@@ -609,7 +629,7 @@ async def enqueue_generation(
         with ref_target.open("wb") as output:
             shutil.copyfileobj(reference.file, output)
         saved_references.append(str(ref_target))
-    settings = {"mode": mode, "prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "aspect_ratio": aspect_ratio, "resolution": resolution, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None, "reference_count": len(saved_references)}
+    settings = {"mode": mode, "prompt": prompt, "negative_prompt": negative_prompt, "seed": seed, "duration_seconds": duration_seconds, "aspect_ratio": aspect_ratio, "resolution": resolution, "latent_window_size": latent_window_size, "steps": steps, "cfg": cfg, "gs": gs, "rs": rs, "gpu_memory_preservation": gpu_memory_preservation, "use_teacache": use_teacache, "mp4_crf": mp4_crf, "engine_id": engine_id, "model_library_preference_id": model_library_preference_id or None, "reference_count": len(saved_references), "reference_metadata": normalized_reference_metadata[:len(saved_references)]}
     now = datetime.now(timezone.utc).isoformat()
     _cleanup_old_queue_sources()
     jobs = _read_jobs()

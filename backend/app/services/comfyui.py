@@ -22,6 +22,8 @@ NEGATIVE_NODE_ID = os.getenv("COMFYUI_NEGATIVE_NODE_ID", "")
 NEGATIVE_INPUT = os.getenv("COMFYUI_NEGATIVE_INPUT", "text")
 IMAGE_NODE_ID = os.getenv("COMFYUI_IMAGE_NODE_ID", "")
 IMAGE_INPUT = os.getenv("COMFYUI_IMAGE_INPUT", "image")
+IMAGE_REFERENCE_NODE_IDS = [x.strip() for x in os.getenv("COMFYUI_IMAGE_REFERENCE_NODE_IDS", "").split(",") if x.strip()]
+IMAGE_REFERENCE_INPUTS = [x.strip() for x in os.getenv("COMFYUI_IMAGE_REFERENCE_INPUTS", "image").split(",") if x.strip()]
 SEED_NODE_ID = os.getenv("COMFYUI_SEED_NODE_ID", "")
 SEED_INPUT = os.getenv("COMFYUI_SEED_INPUT", "seed")
 DURATION_NODE_ID = os.getenv("COMFYUI_DURATION_NODE_ID", "")
@@ -100,6 +102,12 @@ def _workflow() -> dict[str, Any]:
     for node_id, input_name, label in optional_mappings:
         if node_id and (node_id not in data or input_name not in data[node_id].get("inputs", {})):
             missing.append(label)
+    if len(IMAGE_REFERENCE_INPUTS) not in {1, len(IMAGE_REFERENCE_NODE_IDS)}:
+        missing.append("image reference input mapping count")
+    for index, node_id in enumerate(IMAGE_REFERENCE_NODE_IDS):
+        input_name = IMAGE_REFERENCE_INPUTS[0] if len(IMAGE_REFERENCE_INPUTS) == 1 else IMAGE_REFERENCE_INPUTS[index]
+        if node_id not in data or input_name not in data[node_id].get("inputs", {}):
+            missing.append(f"image reference slot {index + 1}")
     if missing:
         raise RuntimeError("ComfyUI workflow node mapping is invalid: " + ", ".join(missing) + ". Check the configured node IDs and input names.")
     return data
@@ -206,6 +214,7 @@ def comfyui_status() -> dict[str, Any]:
             "text_workflow_error": text_workflow_error,
             "video_to_video_configured": video_workflow_ok,
             "video_reference_slots": len(VIDEO_REFERENCE_NODE_IDS),
+            "image_reference_slots": len(IMAGE_REFERENCE_NODE_IDS),
             "video_workflow_file": str(VIDEO_WORKFLOW_FILE) if VIDEO_WORKFLOW_FILE else None,
             "video_workflow_error": video_workflow_error,
             "system": stats.get("system", {}),
@@ -222,6 +231,7 @@ def comfyui_status() -> dict[str, Any]:
             "text_workflow_error": f"ComfyUI is not reachable: {exc}",
             "video_to_video_configured": False,
             "video_reference_slots": 0,
+            "image_reference_slots": 0,
             "video_workflow_error": f"ComfyUI is not reachable: {exc}",
             "message": f"ComfyUI is not reachable: {exc}",
         }
@@ -261,7 +271,7 @@ def _find_video_outputs(history_item: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def generate_video(image_path: str, prompt: str, negative_prompt: str = "", seed: int = 31337, duration_seconds: float = 5, steps: int = 25, cfg: float = 1.0, **_settings: Any) -> dict[str, Any]:
+def generate_video(image_path: str, prompt: str, negative_prompt: str = "", seed: int = 31337, duration_seconds: float = 5, steps: int = 25, cfg: float = 1.0, reference_paths: list[str] | None = None, **_settings: Any) -> dict[str, Any]:
     workflow = copy.deepcopy(_workflow())
     uploaded_name = _upload_image(image_path)
     workflow[PROMPT_NODE_ID]["inputs"][PROMPT_INPUT] = prompt
@@ -276,6 +286,20 @@ def generate_video(image_path: str, prompt: str, negative_prompt: str = "", seed
         workflow[STEPS_NODE_ID]["inputs"][STEPS_INPUT] = int(steps)
     if CFG_NODE_ID:
         workflow[CFG_NODE_ID]["inputs"][CFG_INPUT] = float(cfg)
+    refs = reference_paths or []
+    if refs and not IMAGE_REFERENCE_NODE_IDS:
+        raise RuntimeError("Reference images were supplied, but COMFYUI_IMAGE_REFERENCE_NODE_IDS is not configured. Map reference-image inputs in your ComfyUI API workflow or remove the references.")
+    if len(refs) > len(IMAGE_REFERENCE_NODE_IDS):
+        raise RuntimeError(f"This ComfyUI image-to-video workflow maps {len(IMAGE_REFERENCE_NODE_IDS)} reference image slot(s), but {len(refs)} were supplied.")
+    if len(IMAGE_REFERENCE_INPUTS) not in {1, len(IMAGE_REFERENCE_NODE_IDS)}:
+        raise RuntimeError("COMFYUI_IMAGE_REFERENCE_INPUTS must contain one input name or one per reference node ID.")
+    for index, ref_path in enumerate(refs):
+        uploaded_ref = _upload_image(ref_path)
+        node_id = IMAGE_REFERENCE_NODE_IDS[index]
+        input_name = IMAGE_REFERENCE_INPUTS[0] if len(IMAGE_REFERENCE_INPUTS) == 1 else IMAGE_REFERENCE_INPUTS[index]
+        if node_id not in workflow or input_name not in workflow[node_id].get("inputs", {}):
+            raise RuntimeError(f"Image reference mapping {index + 1} is invalid: node {node_id}, input {input_name}.")
+        workflow[node_id]["inputs"][input_name] = uploaded_ref
 
     payload = json.dumps({"prompt": workflow, "client_id": f"localai-studio-{uuid.uuid4().hex}"}).encode()
     queued = json.loads(_request("/prompt", payload, {"Content-Type": "application/json"}, timeout=30).decode())
