@@ -15,13 +15,22 @@ PROFILES: list[dict[str, Any]] = [
         "caveat": "Estimate only. Exact repository, precision, resolution, and runtime settings change memory use.",
     },
     {
-        "model_id": "wan-ti2v-candidate", "name": "Wan 2.2 TI2V 5B (candidate)",
+        "model_id": "wan-vace-1.3b-candidate", "name": "Wan 2.1 VACE 1.3B (multi-reference candidate)",
+        "modes": ["image_to_video", "video_to_video"], "estimated_vram_min_gb": 8.0,
+        "estimated_vram_max_gb": 12.0, "recommended_system_ram_gb": 32,
+        "quantization": "Use a supported reduced-precision text encoder and model variant where available",
+        "offloading": "Plan for ComfyUI native offloading and tiled VAE decode",
+        "readiness": "reference_workflow_candidate",
+        "caveat": "The VACE 1.3B weights are listed at about 7GB by ComfyUI documentation. That is not a total runtime VRAM figure; an 8GB card may still OOM. Must be benchmarked with the exact graph and reference count.",
+    },
+    {
+        "model_id": "wan-ti2v-candidate", "name": "Wan 2.2 TI2V 5B (low-VRAM baseline candidate)",
         "modes": ["text_to_video", "image_to_video"], "estimated_vram_min_gb": 8.0,
-        "estimated_vram_max_gb": 14.0, "recommended_system_ram_gb": 32,
-        "quantization": "Quantized variants may reduce memory; exact variant must be verified",
-        "offloading": "Likely needed on 8GB; adapter not integrated",
-        "readiness": "research_candidate",
-        "caveat": "Not currently validated on RTX 5060 8GB. Low-resolution/offload settings may still be slow or fail.",
+        "estimated_vram_max_gb": 8.0, "recommended_system_ram_gb": 32,
+        "quantization": "Use the ComfyUI-recommended model package; do not assume arbitrary quantized files are interchangeable",
+        "offloading": "ComfyUI native offloading; CPU/RAM offload and conservative frame/resolution settings",
+        "readiness": "comfyui_documented_8gb_candidate",
+        "caveat": "ComfyUI documentation says the 5B workflow should fit on 8GB with native offloading. This is a vendor/documentation claim, not a benchmark on the user's RTX 5060. It is not a multi-reference workflow.",
     },
     {
         "model_id": "realesrgan-candidate", "name": "Real-ESRGAN (candidate)",
@@ -136,6 +145,18 @@ def compatibility_report() -> dict[str, Any]:
         reports.append(item)
 
     return {
+        "recommended_local_profile": {
+            "id": "nvidia-8gb-local-first",
+            "label": "NVIDIA 8GB · Local-first",
+            "primary_runtime": "ComfyUI",
+            "legacy_engine": "FramePack",
+            "default_resolution": "480p",
+            "batch_size": 1,
+            "model_concurrency": 1,
+            "memory_strategy": ["ComfyUI native model offloading", "one video model loaded at a time", "tiled VAE decode when the workflow supports it", "short preview clips before longer renders"],
+            "avoid": ["Wan 14B models", "multiple simultaneous video models", "assuming VACE multi-reference will fit in 8GB without a real test"],
+            "notes": "A planning profile based on the user's stated RTX 5060 8GB / 32GB RAM / 100–250GB free SSD. Runtime telemetry remains authoritative; these are not benchmark results.",
+        },
         "gpu": gpu,
         "system_ram_gb": ram_gb,
         "system_memory": memory,
@@ -143,6 +164,6 @@ def compatibility_report() -> dict[str, Any]:
         "disclaimer": (
             "These are conservative planning estimates, not verified model requirements or performance guarantees. "
             "Actual use depends on exact model files, precision, resolution, frame count, runtime, and other GPU processes. "
-            "No inference adapters are currently connected."
+            "Model entries are planning candidates; the ComfyUI connector exists, but exact model graphs and hardware performance must be verified locally."
         ),
     }
