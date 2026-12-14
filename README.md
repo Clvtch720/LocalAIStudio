@@ -1,6 +1,6 @@
 # LocalAIStudio
 
-**Current project version: v0.6.6 — automatic environment loading and FramePack managed launcher.**
+**Current project version: v0.6.8 — native folder picker and engine readiness diagnostics.**
 
 Beginner-friendly local AI video generation desktop app scaffold.
 
@@ -520,3 +520,20 @@ Only FramePack and ComfyUI are managed as separate processes. Because Text-to-Vi
 - RAM telemetry reports its source and includes a diagnostic error when all providers fail.
 - The Engine Manager UI displays the telemetry source and a useful fallback message instead of a generic unavailable label.
 - This change does not alter process ownership or engine shutdown behavior. GPU telemetry continues to use `nvidia-smi`; per-engine VRAM remains best-effort and may be unavailable for external processes or child-process configurations not exposed by NVIDIA telemetry.
+
+
+## v0.6.7 — Engine Manager configuration
+
+Engine Manager now includes editable local API URLs, working directories, and launch commands for FramePack and ComfyUI. Use **Save engine settings** to persist the configuration in `outputs/engine-config.json`; settings are applied to future launches. A managed engine must be stopped before its configuration can be changed. Use **Test connection** to check the configured local endpoint without launching the engine.
+
+FramePack's managed launcher remains the default on Windows when a FramePack working directory is configured and the launch command is left blank. It uses the dedicated `backend/scripts/run_framepack_managed.bat`; the original FramePack `run.bat` is not modified. ComfyUI fields are optional and can remain empty until ComfyUI is installed. Enter or paste the installation folder path into the Working directory field; this build does not include a native folder-picker dialog.
+
+
+## v0.6.8 — Engine Manager usability and diagnostics
+
+- Added a native folder picker to the Tauri desktop app for FramePack and ComfyUI working directories. The picker requires the desktop app; browser-only mode may not provide the native dialog.
+- Added per-engine runtime readiness checks for local API reachability, working-directory existence, launch-command configuration, and the LocalAIStudio-managed FramePack launcher.
+- ComfyUI is explicitly reported as optional when no folder or launch command is configured; no ComfyUI installation is bundled or required.
+- Existing engine configuration storage, connection test, Start/Stop controls, generation APIs, and original FramePack `run.bat` remain unchanged.
+
+To use the folder picker, run the Tauri desktop app. In Engine Manager, click **Browse folder** next to Working directory, select the installation folder, then save settings.

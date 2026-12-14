@@ -6,6 +6,7 @@ import subprocess
 import threading
 import time
 import tempfile
+import json
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
@@ -50,6 +51,66 @@ _LAST_ERROR: dict[str, str] = {}
 _LOG_DIR = Path(tempfile.gettempdir()) / "localai-studio-engine-logs"
 _LOG_DIR.mkdir(parents=True, exist_ok=True)
 _LOG_HANDLES: dict[str, Any] = {}
+_CONFIG_FILE = _PROJECT_ROOT / "outputs" / "engine-config.json"
+
+
+def public_engine_config() -> dict[str, Any]:
+    with _LOCK:
+        return {key: {"name": value["name"], "url": value["url"], "command": value["command"], "cwd": value["cwd"] or ""} for key, value in ENGINE_CONFIG.items()}
+
+
+def save_engine_config(payload: dict[str, dict[str, str]]) -> dict[str, Any]:
+    allowed = {"framepack-service", "comfyui-service"}
+    if set(payload) - allowed:
+        raise ValueError("Unknown engine in configuration.")
+    normalized: dict[str, dict[str, str]] = {}
+    for engine_id, item in payload.items():
+        url = str(item.get("url", "")).strip().rstrip("/")
+        command = str(item.get("command", "")).strip()
+        cwd = str(item.get("cwd", "")).strip()
+        if not url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+            raise ValueError(f"{engine_id}: URL must use a localhost address for this local application.")
+        if len(url) > 500 or len(command) > 2000 or len(cwd) > 1000:
+            raise ValueError(f"{engine_id}: one or more settings are too long.")
+        if cwd and not Path(cwd).expanduser().is_dir():
+            raise ValueError(f"{engine_id}: working directory does not exist: {cwd}")
+        normalized[engine_id] = {"url": url, "command": command, "cwd": cwd}
+    with _LOCK:
+        if any(_PROCESSES.get(key) and _PROCESSES[key].poll() is None for key in normalized):
+            raise ValueError("Stop the managed engine before changing its configuration.")
+        updated = {}
+        for key, item in normalized.items():
+            ENGINE_CONFIG[key].update(item)
+            ENGINE_CONFIG[key]["cwd"] = item["cwd"] or None
+            if key == "framepack-service":
+                os.environ["FRAMEPACK_WORKDIR"] = item["cwd"]
+            elif key == "comfyui-service":
+                os.environ["COMFYUI_WORKDIR"] = item["cwd"]
+            if key == "framepack-service" and not ENGINE_CONFIG[key]["command"] and os.name == "nt" and ENGINE_CONFIG[key]["cwd"] and _FRAMEPACK_SCRIPT.is_file():
+                ENGINE_CONFIG[key]["command"] = f'cmd.exe /c "{_FRAMEPACK_SCRIPT}"'
+            updated[key] = {"name": ENGINE_CONFIG[key]["name"], "url": ENGINE_CONFIG[key]["url"], "command": ENGINE_CONFIG[key]["command"], "cwd": ENGINE_CONFIG[key]["cwd"] or ""}
+        _CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _CONFIG_FILE.with_suffix(".tmp")
+        temporary.write_text(json.dumps({k: {"url": v["url"], "command": v["command"], "cwd": v["cwd"] or ""} for k, v in ENGINE_CONFIG.items()}, indent=2), encoding="utf-8")
+        temporary.replace(_CONFIG_FILE)
+        return public_engine_config()
+
+
+def _load_saved_engine_config() -> None:
+    if not _CONFIG_FILE.is_file():
+        return
+    try:
+        saved = json.loads(_CONFIG_FILE.read_text(encoding="utf-8"))
+        for key, item in saved.items():
+            if key in ENGINE_CONFIG and isinstance(item, dict):
+                ENGINE_CONFIG[key]["url"] = str(item.get("url", ENGINE_CONFIG[key]["url"])).rstrip("/")
+                ENGINE_CONFIG[key]["command"] = str(item.get("command", ENGINE_CONFIG[key]["command"]))
+                ENGINE_CONFIG[key]["cwd"] = str(item.get("cwd", "")).strip() or None
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+_load_saved_engine_config()
 
 
 def _reachable(engine_id: str, timeout: float = 1.5) -> bool:
@@ -280,10 +341,23 @@ def engine_manager_status() -> dict[str, Any]:
                     process_vram_mb = allocated
                 except Exception:
                     pass
+            cwd_path = Path(config["cwd"]).expanduser() if config["cwd"] else None
+            is_optional_unconfigured = engine_id == "comfyui-service" and not config["cwd"] and not config["command"] and not reachable
+            readiness_checks = [
+                {"id": "endpoint", "label": "API endpoint", "ok": reachable, "detail": "Responding" if reachable else "No response from configured local URL"},
+                {"id": "working-directory", "label": "Working directory", "ok": bool(cwd_path and cwd_path.is_dir()), "detail": str(cwd_path) if cwd_path and cwd_path.is_dir() else ("Not configured" if not cwd_path else f"Folder not found: {cwd_path}")},
+                {"id": "launch-command", "label": "Launch command", "ok": bool(config["command"]), "detail": "Configured" if config["command"] else "No launch command configured"},
+            ]
+            if engine_id == "framepack-service":
+                launcher_ok = _FRAMEPACK_SCRIPT.is_file()
+                readiness_checks.append({"id": "managed-launcher", "label": "LocalAIStudio launcher", "ok": launcher_ok, "detail": str(_FRAMEPACK_SCRIPT) if launcher_ok else "Managed FramePack launcher script is missing"})
+            failed_checks = [check for check in readiness_checks if not check["ok"]]
+            readiness_summary = "ComfyUI is optional and not installed/configured yet." if is_optional_unconfigured else ("Ready to launch or connect." if not failed_checks else f"{len(failed_checks)} setup check(s) need attention.")
             engines.append({
                 "id": engine_id,
                 "name": config["name"],
                 "url": config["url"],
+                "readiness": {"summary": readiness_summary, "checks": readiness_checks},
                 "reachable": reachable,
                 "managed": managed_running,
                 "pid": process.pid if managed_running else None,
@@ -291,6 +365,7 @@ def engine_manager_status() -> dict[str, Any]:
                 "process_vram_mb": process_vram_mb,
                 "process_cpu_percent": process_cpu_percent,
                 "launch_configured": bool(config["command"]),
+                "working_directory": config["cwd"] or "",
                 "error": _LAST_ERROR.get(engine_id),
             })
         system_memory = _system_memory_snapshot()
