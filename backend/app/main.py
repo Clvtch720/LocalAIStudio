@@ -13,7 +13,7 @@ import uuid
 from starlette.concurrency import run_in_threadpool
 from app.services.framepack import FRAMEPACK_URL, OUTPUT_DIR, framepack_status, generate_video
 from app.services.comfyui import comfyui_status, generate_video as generate_comfyui_video, generate_text_to_video as generate_comfyui_text_video, generate_video_to_video as generate_comfyui_video_to_video
-from app.services.engine_manager import activate_engine, release_engine, engine_manager_status, engine_log, shutdown_managed_engines
+from app.services.engine_manager import activate_engine, release_engine, engine_manager_status, engine_log, shutdown_managed_engines, public_engine_config, save_engine_config, ENGINE_CONFIG, _reachable
 from app.api.models import router as models_router
 
 app = FastAPI(title="Local AI Studio API", version="0.1.0")
@@ -341,6 +341,28 @@ def comfyui_connection_status():
 @app.get("/api/v1/engines/manager")
 def get_engine_manager_status():
     return engine_manager_status()
+
+class EngineSettingsPayload(BaseModel):
+    engines: dict[str, dict[str, str]]
+
+@app.get("/api/v1/engines/config")
+def get_engine_config():
+    return {"engines": public_engine_config()}
+
+@app.put("/api/v1/engines/config")
+def put_engine_config(payload: EngineSettingsPayload):
+    try:
+        return {"engines": save_engine_config(payload.engines), "message": "Engine settings saved."}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@app.post("/api/v1/engines/{engine_id}/test")
+def test_engine_connection(engine_id: str):
+    if engine_id not in ENGINE_CONFIG:
+        raise HTTPException(status_code=404, detail="Unknown inference engine.")
+    config = ENGINE_CONFIG[engine_id]
+    reachable = _reachable(engine_id, timeout=2.5)
+    return {"engine_id": engine_id, "reachable": reachable, "url": config["url"], "message": f"{config['name']} connection successful." if reachable else f"Could not connect to {config['name']} at {config['url']}. Start the engine and check its URL."}
 
 @app.post("/api/v1/engines/activate/{engine_id}")
 async def activate_inference_engine(engine_id: str, workflow_id: str = "image_to_video"):
