@@ -11,13 +11,26 @@ from typing import Any
 from urllib.error import URLError
 from urllib.request import urlopen
 
+# Also support direct imports of this service in tests and utilities.
+from app.config import load_project_env
+
+load_project_env()
+
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_FRAMEPACK_WORKDIR = os.getenv("FRAMEPACK_WORKDIR", "").strip()
+_FRAMEPACK_SCRIPT = _PROJECT_ROOT / "backend" / "scripts" / "run_framepack_managed.bat"
+_FRAMEPACK_COMMAND = os.getenv("FRAMEPACK_LAUNCH_COMMAND", "").strip()
+if not _FRAMEPACK_COMMAND and os.name == "nt" and _FRAMEPACK_WORKDIR and _FRAMEPACK_SCRIPT.is_file():
+    # Use a dedicated managed launcher; never edit or invoke the user's run.bat.
+    _FRAMEPACK_COMMAND = f'cmd.exe /c "{_FRAMEPACK_SCRIPT}"'
 
 ENGINE_CONFIG = {
     "framepack-service": {
         "name": "FramePack",
         "url": os.getenv("FRAMEPACK_URL", "http://127.0.0.1:7860").rstrip("/"),
-        "command": os.getenv("FRAMEPACK_LAUNCH_COMMAND", "").strip(),
-        "cwd": os.getenv("FRAMEPACK_WORKDIR", "").strip() or None,
+        "command": _FRAMEPACK_COMMAND,
+        "cwd": _FRAMEPACK_WORKDIR or None,
         "ready_path": "/",
     },
     "comfyui-service": {

@@ -11,6 +11,11 @@ from urllib.request import Request, urlopen
 
 from gradio_client import Client, handle_file
 
+# Load project .env before reading service configuration.
+from app.config import load_project_env
+
+load_project_env()
+
 FRAMEPACK_URL = os.getenv("FRAMEPACK_URL", "http://127.0.0.1:7860").rstrip("/")
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 OUTPUT_DIR = Path(os.getenv("LOCALAI_OUTPUT_DIR", str(PROJECT_ROOT / "outputs"))).expanduser().resolve()
