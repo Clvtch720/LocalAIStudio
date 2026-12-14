@@ -26,19 +26,21 @@ def runtime_status():
     active_id = manager.storage_info().get("active_model_id")
     active = next((item for item in installed_models if item["model_id"] == active_id), None)
     report = compatibility_report()
-    framepack_profile = next((item for item in report.get("models", []) if item.get("model_id") == "framepack-candidate"), None)
+    framepack_profile = next((item for item in report.get("models", []) if item.get("model_id") == "wan-ti2v-candidate"), None)
     comfy = comfyui_status()
     return {
         "generation_engines": [
-            {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "configured": True, "supported_modes": ["image_to_video"], "endpoint": "configured FramePack /process connector"},
-            {"id": "comfyui-service", "name": "ComfyUI workflow", "adapter_available": True, **comfy, "supported_modes": (["image_to_video"] if comfy.get("configured") else []) + (["text_to_video"] if comfy.get("text_to_video_configured") else []) + (["video_to_video"] if comfy.get("video_to_video_configured") else [])},
+            {"id": "framepack-service", "name": "FramePack (legacy/optional)", "adapter_available": True, "configured": True, "role": "secondary", "supported_modes": ["image_to_video"], "endpoint": "configured FramePack /process connector"},
+            {"id": "comfyui-service", "name": "ComfyUI (primary local runtime)", "adapter_available": True, "role": "primary", **comfy, "supported_modes": (["image_to_video"] if comfy.get("configured") else []) + (["text_to_video"] if comfy.get("text_to_video_configured") else []) + (["video_to_video"] if comfy.get("video_to_video_configured") else [])},
         ],
-        "generation_engine": {"id": "framepack-service", "name": "FramePack service", "adapter_available": True, "supported_modes": ["image_to_video"]},
+        "generation_engine": {"id": "comfyui-service", "name": "ComfyUI (primary local runtime)", "adapter_available": True, "supported_modes": ["image_to_video", "text_to_video", "video_to_video"]},
         "active_library_model": active,
         "installed_model_count": len(installed_models),
         "compatibility": framepack_profile,
         "hardware": {"gpu": report.get("gpu"), "system_memory": report.get("system_memory")},
-        "disclaimer": "Downloaded/selected library models are not automatically loaded or used for inference. FramePack and a separately configured ComfyUI API workflow are available as inference connectors.",
+        "recommended_engine_id": "comfyui-service",
+        "local_profile": report.get("recommended_local_profile"),
+        "disclaimer": "ComfyUI is the primary local workflow runtime. FramePack remains an optional legacy image-to-video connector. Downloaded/selected library models are not automatically loaded or used for inference; each ComfyUI API workflow must be configured separately.",
     }
 
 @router.post("/validate-generation")

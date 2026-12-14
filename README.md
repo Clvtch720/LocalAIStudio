@@ -1,13 +1,13 @@
 # LocalAIStudio
 
-**Current project version: v0.6.8 — native folder picker and engine readiness diagnostics.**
+**Current project version: v0.6.9 — local-first ComfyUI architecture and 8GB hardware profile.**
 
 Beginner-friendly local AI video generation desktop app scaffold.
 
-## Current status (v0.6.3)
+## Current status (v0.6.9)
 - React/Vite desktop UI and Tauri 2 wrapper with four planned beginner-friendly workflows.
 - FastAPI local backend with a live per-mode capability registry.
-- Image-to-Video is integrated through FramePack and an optional configured ComfyUI API workflow.
+- ComfyUI is the designated primary local runtime; FramePack remains an optional legacy image-to-video connector. ComfyUI workflows still require local API-format graph configuration.
 - Text-to-Video, Video-to-Video, and Video Upscaling are visible as roadmap workflows but are not yet connected to inference. The UI and API prevent unsupported jobs from being submitted.
 
 ## Requirements (Windows 10)
@@ -528,6 +528,17 @@ Engine Manager now includes editable local API URLs, working directories, and la
 
 FramePack's managed launcher remains the default on Windows when a FramePack working directory is configured and the launch command is left blank. It uses the dedicated `backend/scripts/run_framepack_managed.bat`; the original FramePack `run.bat` is not modified. ComfyUI fields are optional and can remain empty until ComfyUI is installed. Enter or paste the installation folder path into the Working directory field; this build does not include a native folder-picker dialog.
 
+
+## v0.6.9 — Local-first runtime architecture
+
+- ComfyUI is designated as the primary local workflow runtime; FramePack remains available as an optional legacy image-to-video connector.
+- Adds an RTX 8GB local-first planning profile: 480p starting point, batch size 1, one video model at a time, native ComfyUI offloading, and tiled VAE decode when the graph supports it.
+- Updates model candidates: Wan 2.2 TI2V 5B is the low-VRAM text/image-to-video baseline candidate; Wan 2.1 VACE 1.3B is an experimental multi-reference candidate with a clear warning that its roughly 7GB checkpoint does not equal total runtime VRAM.
+- Adds the local hardware profile to Settings and returns it from the model runtime API.
+- ComfyUI remains unconfigured until the user installs it and provides its actual folder/launch command and API workflow JSON files. No models are downloaded automatically.
+- Does not yet implement a dedicated multi-reference Image-to-Video graph. Existing multi-reference node mapping is still limited to the configured Video-to-Video workflow. VACE image-reference integration is a subsequent milestone.
+
+Hardware guidance is based on published ComfyUI documentation, not a benchmark on the user's RTX 5060. The ComfyUI Wan 2.2 guide states TI2V-5B should fit on 8GB with native offloading; VACE docs list the 1.3B checkpoint at approximately 7GB, so full inference may exceed 8GB.
 
 ## v0.6.8 — Engine Manager usability and diagnostics
 
